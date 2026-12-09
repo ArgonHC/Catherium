@@ -74,7 +74,7 @@ jobs:
         run: sudo ./scripts/install.sh --binary /tmp/catherium-old --non-interactive --host localhost --no-start
       - name: Setup and start
         env:
-          CATHERIUM_ADMIN_PASSWORD: ci owner password 1
+          CATHERIUM_ADMIN_PASSWORD: correct horse battery 42
           CATHERIUM_UNSEAL_PASSPHRASE: ci unseal passphrase 1
         run: |
           sudo -E catherium setup --admin owner --yes
