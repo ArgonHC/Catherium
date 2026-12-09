@@ -9,7 +9,7 @@ Thanks for your interest in Catherium!
 
 ## Development
 
-Go 1.26 or newer. No CGO, no services needed.
+Go 1.26.12 or newer. No CGO, no services needed.
 
 ```bash
 make build      # ./catherium

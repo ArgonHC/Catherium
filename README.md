@@ -113,7 +113,7 @@ system. Details: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Building from source
 
-Go 1.26 or newer:
+Go 1.26.12 or newer:
 
 ```bash
 make build        # ./catherium
