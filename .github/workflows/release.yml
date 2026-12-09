@@ -1,0 +1,85 @@
+# Builds, signs and publishes release archives.
+#
+# Works both ways:
+#  - publish a release in the GitHub web UI (Releases > Draft a new release), or
+#  - push a tag v* (e.g. with GitHub Desktop).
+# Requires the repository secret RELEASE_SIGNING_KEY (Ed25519 private key in
+# PEM form, see docs/RELEASING.md). install.sh and update.sh refuse unsigned
+# releases.
+name: Release
+on:
+  release:
+    types: [published]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build, e.g. v0.2.0"
+        required: true
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the signing key
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::error::The repository secret RELEASE_SIGNING_KEY is missing. Add it under Settings > Secrets and variables > Actions (see docs/RELEASING.md), then re-run this workflow."
+            exit 1
+          fi
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/signing.pem"
+          openssl pkey -in "$RUNNER_TEMP/signing.pem" -pubout > "$RUNNER_TEMP/signing.pub"
+          if ! cmp -s <(openssl pkey -pubin -in "$RUNNER_TEMP/signing.pub" -outform DER) <(openssl pkey -pubin -in deploy/release-signing-key.pub -outform DER); then
+            echo "::error::RELEASE_SIGNING_KEY does not match deploy/release-signing-key.pub (the public key that install.sh trusts)."
+            exit 1
+          fi
+      - name: Build archives
+        run: make release VERSION="$TAG"
+      - name: Sign SHA256SUMS
+        run: |
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/signing.pem" -rawin -in dist/SHA256SUMS -out dist/SHA256SUMS.sig
+          openssl pkeyutl -verify -pubin -inkey deploy/release-signing-key.pub -rawin -in dist/SHA256SUMS -sigfile dist/SHA256SUMS.sig
+          rm -f "$RUNNER_TEMP/signing.pem"
+      - name: SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/catherium-${{ env.TAG }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v tag="$TAG" '$0 ~ "^## "tag {p=1; next} /^## / {p=0} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ] || echo "Catherium $TAG" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sig dist/*.spdx.json --clobber
+          else
+            gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sig dist/*.spdx.json \
+              --title "Catherium $TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+          fi

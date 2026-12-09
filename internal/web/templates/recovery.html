@@ -1,0 +1,10 @@
+{{define "content"}}
+<div class="card narrow">
+  <h1>Recovery codes</h1>
+  <p>Each code signs you in once if you lose your phone. Store them in a password manager or print them. <strong>They are shown only now.</strong></p>
+  <pre class="codes" id="codes">{{range .Data.Codes}}{{.}}
+{{end}}</pre>
+  <div class="btn-row"><button type="button" class="btn" data-copy="#codes">Copy codes</button>
+  <a class="btn primary" href="{{.Data.Next}}">I have stored them</a></div>
+</div>
+{{end}}

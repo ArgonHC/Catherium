@@ -1,0 +1,36 @@
+{{define "content"}}
+<div class="page-head"><h1>{{.Title}}</h1>{{with .Data.Sys}}<a class="btn" href="/systems/{{.ID}}">Back</a>{{end}}</div>
+<form method="post" action="{{if .Data.New}}/systems{{else}}/systems/{{.Data.Sys.ID}}/edit{{end}}" class="card" enctype="multipart/form-data" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="form-grid">
+    <label class="field">Name<input name="name" value="{{.Data.In.Name}}" required maxlength="63" placeholder="pve-01" autofocus></label>
+    <label class="field">Address (IP or DNS name)<input name="address" value="{{.Data.In.Address}}" required maxlength="253" placeholder="192.168.1.10"></label>
+    <label class="field">SSH port<input name="port" type="number" min="1" max="65535" value="{{.Data.In.Port}}"></label>
+    <label class="field">SSH user<input name="username" value="{{.Data.In.Username}}" required maxlength="32"></label>
+    <label class="field span2">Authentication
+      <select name="auth">
+        <option value="catherium-key" {{if eq .Data.In.AuthMethod "catherium-key"}}selected{{end}}>Catherium's SSH key (recommended)</option>
+        <option value="private-key" {{if eq .Data.In.AuthMethod "private-key"}}selected{{end}}>Your own private key</option>
+        <option value="password" {{if eq .Data.In.AuthMethod "password"}}selected{{end}}>Password</option>
+      </select>
+    </label>
+    <div class="span2" data-auth="catherium-key"><p class="muted small">Catherium logs in with its own Ed25519 key. After saving you get a command that creates the user on the system and installs the key with restrictions.</p></div>
+    <label class="field span2" data-auth="private-key">Private key (PEM or OpenSSH format){{if .Data.Sys}} <span class="muted small">(leave empty to keep the stored key)</span>{{end}}<textarea name="secret_key" rows="6" class="mono" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+    <label class="field span2" data-auth="private-key">Key passphrase (if the key is encrypted)<input type="password" name="key_pass" autocomplete="off"></label>
+    <label class="field span2" data-auth="password">Password{{if .Data.Sys}} <span class="muted small">(leave empty to keep the stored password)</span>{{end}}<input type="password" name="secret_pw" autocomplete="new-password" maxlength="1024"></label>
+    <p class="span2 muted small" data-auth="private-key password">Keys and passwords are stored encrypted under the master key and need an unsealed Catherium.</p>
+    <label class="field">Tags <span class="muted small">(comma-separated)</span><input name="tags" value="{{.Data.In.Tags}}" maxlength="400" placeholder="proxmox, prod"></label>
+    <label class="check"><input type="checkbox" name="enabled" {{if .Data.In.Enabled}}checked{{end}}> Poll this system</label>
+    <label class="field span2">Notes<textarea name="notes" rows="2" maxlength="4000">{{.Data.In.Notes}}</textarea></label>
+  </div>
+  <button class="btn primary">{{if .Data.New}}Add system{{else}}Save{{end}}</button>
+</form>
+{{with .Data.Sys}}
+<form method="post" action="/systems/{{.ID}}/delete" class="card danger-zone">
+  <h2>Remove system</h2>
+  <p class="muted small">Removes {{.Name}} and its measurements from Catherium. Nothing is changed on the system itself.</p>
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <div class="row"><input name="confirm" placeholder="Type {{.Name}} to confirm" required><button class="btn danger">Remove</button></div>
+</form>
+{{end}}
+{{end}}

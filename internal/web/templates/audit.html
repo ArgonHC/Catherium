@@ -1,0 +1,20 @@
+{{define "content"}}
+<div class="page-head"><h1>Audit log</h1>
+<form method="post" action="/audit/verify"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">Verify chain</button></form></div>
+<section class="card flush">
+  <form method="get" action="/audit" class="filters"><input type="search" name="q" value="{{.Data.Q}}" placeholder="Filter by user, action, system …"><button class="btn">Filter</button></form>
+  <table class="data compact">
+    <thead><tr><th>#</th><th>Time</th><th>User</th><th>Address</th><th>Action</th><th>Target</th><th>Details</th><th>Result</th></tr></thead>
+    <tbody>
+    {{range .Data.Entries}}
+    <tr><td class="muted">{{.Seq}}</td><td class="nowrap small">{{datetime .Time}}</td><td>{{.Actor}}</td><td class="mono small">{{.IP}}</td><td><code>{{.Action}}</code></td><td>{{.Target}}</td><td class="small wrap">{{.Detail}}</td>
+    <td>{{if eq .Result "ok"}}<span class="badge ok">ok</span>{{else}}<span class="badge bad" title="{{.Result}}">failed</span><div class="tiny muted wrap">{{.Result}}</div>{{end}}</td></tr>
+    {{else}}<tr><td colspan="8" class="muted">No entries.</td></tr>{{end}}
+    </tbody>
+  </table>
+</section>
+<div class="pager">
+  {{if gt .Data.Page 0}}<a class="btn small" href="/audit?q={{.Data.Q}}&amp;page={{sub .Data.Page 1}}">Newer</a>{{end}}
+  {{if .Data.More}}<a class="btn small" href="/audit?q={{.Data.Q}}&amp;page={{add .Data.Page 1}}">Older</a>{{end}}
+</div>
+{{end}}

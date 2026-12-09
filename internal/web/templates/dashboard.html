@@ -1,0 +1,39 @@
+{{define "content"}}
+<div class="page-head"><div><h1>Dashboard</h1><span class="muted small">Polled every {{.Data.Interval}} · <span data-updated>live</span></span></div><a class="btn primary" href="/systems/new">Add system</a></div>
+<div class="stats">
+  <div class="stat neutral"><span class="num">{{.Data.Total}}</span><span>Systems</span></div>
+  <div class="stat"><span class="num">{{.Data.Online}}</span><span>Online</span></div>
+  <div class="stat {{if .Data.Down}}bad{{else}}neutral{{end}}"><span class="num">{{.Data.Down}}</span><span>Unreachable or stale</span></div>
+  <div class="stat {{if .Data.Attention}}warn{{else}}neutral{{end}}"><span class="num">{{.Data.Attention}}</span><span>Host key to confirm</span></div>
+</div>
+<section class="card flush">
+{{if .Data.Rows}}
+<table class="data systems" data-live>
+  <thead><tr><th>System</th><th>Status</th><th>OS</th><th>Address</th><th>CPU</th><th>Memory</th><th>Disk /</th><th class="num">Load</th><th>Network</th><th class="num">Uptime</th><th>Clock</th></tr></thead>
+  <tbody>
+  {{range .Data.Rows}}
+  <tr data-id="{{.System.ID}}">
+    <td class="name"><a href="/systems/{{.System.ID}}">{{.System.Name}}</a>{{if .System.Tags}}<div>{{range .System.Tags}}<span class="tag">{{.}}</span>{{end}}</div>{{end}}</td>
+    <td><span class="status"><span class="dot {{.Status}}"></span><span data-k="label">{{.Label}}</span></span></td>
+    <td class="small">{{with .System.Facts.OS}}{{.}}{{else}}<span class="muted">—</span>{{end}}{{with .System.Facts.Virt}}<div class="muted tiny">{{.}}</div>{{end}}</td>
+    <td class="small mono">{{.System.Address}}</td>
+    <td><div class="meter" data-m="cpu" data-pct="{{if and .Has .Sample.CPU}}{{num .Sample.CPU}}{{end}}"><span class="track"><span class="fill"></span></span><span class="val">—</span></div></td>
+    <td><div class="meter" data-m="mem" data-pct="{{if .Has}}{{.Sample.MemPct}}{{end}}"><span class="track"><span class="fill"></span></span><span class="val">—</span></div></td>
+    <td><div class="meter" data-m="disk" data-pct="{{if .Has}}{{.Sample.DiskPct}}{{end}}"><span class="track"><span class="fill"></span></span><span class="val">—</span></div></td>
+    <td class="num" data-k="load">{{if .Has}}{{fmtf .Sample.Load1}}{{else}}—{{end}}</td>
+    <td class="small nowrap" data-k="net">{{if .Has}}{{rate .Sample.NetRx}} ↓ {{rate .Sample.NetTx}} ↑{{else}}—{{end}}</td>
+    <td class="num nowrap" data-k="uptime">{{if .Has}}{{uptime .Sample.Uptime}}{{else}}—{{end}}</td>
+    <td><span class="badge {{if .Has}}{{offClass .Sample.TimeOff}}{{end}}" data-k="offset" title="System clock minus Catherium's clock">{{if .Has}}{{offset .Sample.TimeOff}}{{else}}—{{end}}</span></td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<div class="empty">
+  <h2>No systems yet</h2>
+  <p class="muted">Add your first Linux server, VM or container. Catherium shows you a command that prepares it in one step.</p>
+  <a class="btn primary" href="/systems/new">Add system</a>
+</div>
+{{end}}
+</section>
+{{end}}

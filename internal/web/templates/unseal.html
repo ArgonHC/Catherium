@@ -1,0 +1,10 @@
+{{define "content"}}
+<div class="page-head"><h1>Unseal Catherium</h1></div>
+<form method="post" action="/unseal" class="card narrow">
+  <p>After every restart Catherium is <strong>sealed</strong>: the SSH keys and passwords of your systems stay encrypted until you enter the unseal passphrase (or the recovery key).</p>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label class="field">Unseal passphrase or recovery key<input type="password" name="secret" autocomplete="off" required autofocus></label>
+  <button class="btn primary wide">Unseal</button>
+  <p class="muted small">Unsealing takes a moment: the passphrase is checked with a deliberately slow key derivation (Argon2id).</p>
+</form>
+{{end}}

@@ -1,0 +1,46 @@
+{{define "content"}}
+<div class="page-head"><h1>Users</h1></div>
+<p class="muted">Every user has full rights in this version. Each one signs in with a password and an authenticator app.</p>
+<section class="card flush">
+<table class="data">
+  <thead><tr><th>User</th><th>Status</th><th>Two-factor</th><th>Recovery codes</th><th>Last sign-in</th><th class="right">Actions</th></tr></thead>
+  <tbody>
+  {{range .Data.Users}}
+  <tr>
+    <td><strong>{{.Username}}</strong>{{if eq .ID $.Data.Me}} <span class="badge">you</span>{{end}}</td>
+    <td>{{if .Disabled}}<span class="badge bad">disabled</span>{{else if .MustChangePassword}}<span class="badge warn">initial password</span>{{else}}<span class="badge ok">active</span>{{end}}</td>
+    <td>{{if .TOTPEnabled}}<span class="badge ok">TOTP</span>{{else}}<span class="badge warn">not set up</span>{{end}}</td>
+    <td>{{.RecoveryCodesLeft}}</td>
+    <td class="small">{{datetime .LastLogin}}</td>
+    <td class="right">
+      {{if ne .ID $.Data.Me}}
+      <details class="menu"><summary class="btn small">Manage</summary>
+        <div class="menu-body">
+          <form method="post" action="/users/{{.ID}}/reset">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <label class="field">New initial password<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>
+            <button class="btn small">Reset password and TOTP</button>
+          </form>
+          {{if .Disabled}}
+          <form method="post" action="/users/{{.ID}}/enable"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small">Enable</button></form>
+          {{else}}
+          <form method="post" action="/users/{{.ID}}/disable"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small">Disable</button></form>
+          {{end}}
+          <form method="post" action="/users/{{.ID}}/delete" data-confirm="Delete {{.Username}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Delete</button></form>
+        </div>
+      </details>
+      {{else}}<a class="btn small" href="/account">Account</a>{{end}}
+    </td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+<form method="post" action="/users" class="card narrow" autocomplete="off">
+  <h2>Add user</h2>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label class="field">Username<input name="username" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{1,63}"></label>
+  <label class="field">Initial password <span class="muted small">(12+ characters; the user changes it at first sign-in)</span><input type="password" name="password" minlength="12" required autocomplete="new-password"></label>
+  <button class="btn primary">Add user</button>
+</form>
+{{end}}

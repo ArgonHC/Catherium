@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="page-head"><h1>Set up {{.Data.Sys.Name}}</h1><a class="btn" href="/systems/{{.Data.Sys.ID}}">Continue to the system</a></div>
+<section class="card">
+  <h2>1. Run this command on {{.Data.Sys.Name}}</h2>
+  <p>Log in to the system as a user with sudo rights (or as root, then remove the leading <code>sudo</code>) and paste the command. It</p>
+  <ul>
+    <li>creates the user <code>{{.Data.Sys.Username}}</code> without a password and <strong>without administrative rights</strong>,</li>
+    <li>allows it to log in only with Catherium's key, with port, agent and X11 forwarding switched off{{if .Data.Sources}} and only from {{join .Data.Sources ", "}}{{end}},</li>
+    <li>prints the system's host key fingerprints so you can confirm them in step 2.</li>
+  </ul>
+  <p class="muted small">Works on Debian, Ubuntu, Proxmox VE, RHEL, Rocky, Alma, Fedora, openSUSE, Arch and Alpine. Running it again is safe: it only replaces the key.</p>
+  <div class="btn-row"><button type="button" class="btn primary" data-copy="#setup-script">Copy command</button></div>
+  <pre class="script" id="setup-script">{{.Data.Script}}</pre>
+  {{if not .Data.Sources}}<p class="muted small">Tip: under <a href="/settings">Settings</a> you can restrict the key to Catherium's IP address.</p>{{end}}
+</section>
+<section class="card">
+  <h2>2. Fetch and confirm the host key</h2>
+  <p>Catherium only talks to a system whose host key you confirmed, so nobody can impersonate it later.</p>
+  <form method="post" action="/systems/{{.Data.Sys.ID}}/hostkey/fetch"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">Fetch host key</button></form>
+</section>
+<details class="card">
+  <summary><strong>Alternatives and removal</strong></summary>
+  <h3>Use an existing user</h3>
+  <p>Append this line to <code>~/.ssh/authorized_keys</code> of that user:</p>
+  <pre id="key-line" class="wrap">{{.Data.KeyLine}}</pre>
+  <button type="button" class="btn small" data-copy="#key-line">Copy line</button>
+  <h3>QNAP and other NAS systems</h3>
+  <p>QNAP allows SSH only for administrator accounts. Add the line above to the admin user's <code>authorized_keys</code>, or wait for SNMP monitoring (Catherium 0.2), which needs no SSH access at all.</p>
+  <h3>Remove the user again</h3>
+  <pre id="remove">{{.Data.Remove}}</pre>
+  <button type="button" class="btn small" data-copy="#remove">Copy command</button>
+</details>
+{{end}}

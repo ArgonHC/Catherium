@@ -1,0 +1,9 @@
+/catherium
+/dist/
+*.pem
+*.cred
+*.key
+*.db
+*.db-wal
+*.db-shm
+.env

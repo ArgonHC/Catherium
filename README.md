@@ -1,0 +1,126 @@
+<p align="center">
+  <img src="docs/assets/catherium-icon.svg" alt="Catherium" width="112" height="112">
+</p>
+
+<h1 align="center">Catherium</h1>
+
+<p align="center">
+  <strong>Self-hosted, agentless manager for the Linux systems in your homelab.</strong><br>
+  Servers, VMs, containers and NAS systems over SSH — one static binary, secure by default.
+</p>
+
+<p align="center">
+  <a href="docs/INSTALL.md">Installation</a> ·
+  <a href="docs/SYSTEMS.md">Adding systems</a> ·
+  <a href="docs/HARDENING.md">Hardening</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+---
+
+Catherium shows all your Linux machines on one dashboard: whether they are
+reachable, how loaded they are, which OS they run, how their network, DNS
+and time are configured and how full their disks are. It needs **no agent**
+on the managed systems: it logs in over SSH as a dedicated, unprivileged
+user and runs short, read-only POSIX shell commands.
+
+It runs as a single Go binary with a hardened systemd unit on Debian,
+Ubuntu, Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, CentOS Stream,
+openSUSE Leap and SLES — no Docker, no database server, no runtime.
+
+> **Status:** 0.1 (foundation). Monitoring, login, TLS and the system
+> inventory work; syslog, SNMP, jobs, updates and notifications follow in
+> the next releases (see the [roadmap](#roadmap)). Not independently
+> audited yet. Read [SECURITY.md](SECURITY.md) before relying on it.
+
+## Features in 0.1
+
+**Dashboard**
+- One table of all systems with status, OS, uptime and small live CPU,
+  memory, disk and network indicators (Server-Sent Events, no page reloads).
+- Filter by name, address or tag; unreachable systems and changed host keys
+  stand out.
+
+**System details**
+- Name, OS, kernel, architecture, hardware model, virtualisation
+  (KVM, Proxmox LXC, Docker, …) and QNAP detection.
+- IP addresses per interface with **VLAN** and parent interface, MAC, MTU
+  and link state; DNS names, **reverse DNS** of every address, configured
+  **DNS servers** and search domains, configured **NTP servers**.
+- **System time** and its offset from Catherium (corrected for the round
+  trip), highlighted when it drifts.
+- CPU, memory, load and network graphs (48 hours by default), per-file
+  system usage.
+
+**Managing systems**
+- Agentless over SSH with a dedicated `catherium` user. The web UI shows a
+  **copy-and-paste command** that creates the user, installs Catherium's
+  key with `restrict` (no forwarding) and optionally `from=` and prints the
+  host key fingerprints to compare.
+- Alternatively your own SSH key or a password (stored encrypted).
+- **Host key pinning**: unknown keys must be trusted explicitly; a changed
+  key blocks the connection until you review it.
+- Works with BusyBox systems (QNAP QTS, Alpine) as well as full
+  distributions; up to about 50 systems with the default settings.
+
+**Security**
+- Login with **password + TOTP** (Google Authenticator and compatible),
+  one-time recovery codes, lockout after repeated failures, step-up
+  re-authentication for sensitive actions.
+- All stored secrets (SSH private key, passwords of systems, TOTP secrets,
+  TLS key) are encrypted; the master key exists **only in memory** after
+  unseal with a passphrase, the recovery key or an optional TPM2-bound
+  systemd credential.
+- **HTTPS only**: self-signed bootstrap certificate, upload of a
+  certificate from your own CA (e.g. [Iridium](https://github.com/ArgonHC/iridium-ca)),
+  hot reload without restart.
+- Strict CSP without inline code, CSRF tokens plus origin checks,
+  `__Host-` session cookie, HSTS.
+- Tamper-evident **audit log** (HMAC hash chain).
+- Unprivileged service user, hardened systemd unit, releases signed with
+  Ed25519 and verified by the installer.
+- Notice in the web UI when a **new release** is available on GitHub.
+
+## Quick start
+
+With a DNS name for the server (here `catherium.example.internal`):
+
+```bash
+curl -fLO https://raw.githubusercontent.com/ArgonHC/Catherium/main/scripts/install.sh
+less install.sh                                   # read it first
+sudo bash install.sh --host catherium.example.internal
+```
+
+The installer detects the distribution, downloads the latest release,
+verifies its Ed25519 signature, creates the service user and directories,
+writes `/etc/catherium/catherium.toml`, runs the setup wizard (first user,
+unseal passphrase, recovery key) and starts the service. Open
+`https://<host>:8443`, sign in, enrol TOTP, unseal — then add your first
+system. Details: [docs/INSTALL.md](docs/INSTALL.md).
+
+## Roadmap
+
+| Version | Content |
+|---|---|
+| **0.1** | Foundation: login with TOTP, systems over SSH, dashboard, detail view, TLS, audit, installer |
+| 0.2 | Monitoring: longer metric history, per-NIC/VLAN graphs, disk IO, SNMP (QNAP TS-932PX first), notification center (e-mail, webhooks) with rules |
+| 0.3 | Syslog server, web SSH terminal, debugging tools (ping, traceroute, DNS) |
+| 0.4 | Update manager (apt, dnf, zypper, apk) with a narrow sudoers allowlist, job manager (one-off and scheduled), file transfer between systems (relay or direct rsync) |
+| 0.5 | File browser, passkeys (WebAuthn), REST API, backups, ACME client |
+| 1.0 | External security review |
+
+## Building from source
+
+Go 1.26 or newer:
+
+```bash
+make build        # ./catherium
+make test         # tests with the race detector
+make release      # signed release archives are built by GitHub Actions
+```
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

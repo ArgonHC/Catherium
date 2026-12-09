@@ -1,0 +1,18 @@
+{{define "content"}}
+<div class="card narrow">
+  <h1>Set up two-factor authentication</h1>
+  <p>Every Catherium account signs in with a password and a one-time code.</p>
+  <ol class="steps">
+    <li>Open an authenticator app (Google Authenticator, Aegis, 2FAS, Microsoft Authenticator, KeePassXC …) and scan this code:
+      <div class="qr-totp">{{.Data.QR}}</div></li>
+    <li>Or enter this key manually (time-based, 6 digits, 30 seconds):
+      <div class="copybox"><code id="totp-secret">{{.Data.Secret}}</code><button type="button" class="btn small" data-copy="#totp-secret">Copy</button></div></li>
+    <li>Enter the code the app shows now.</li>
+  </ol>
+  <form method="post" action="/account/totp">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="field">Code<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9 ]{6,7}" required autofocus></label>
+    <button class="btn primary wide">Activate</button>
+  </form>
+</div>
+{{end}}

@@ -1,0 +1,45 @@
+# Catherium configuration — /etc/catherium/catherium.toml
+# Changes take effect after: systemctl restart catherium
+# Unknown keys are rejected, so typos are caught at start-up.
+
+[server]
+# HTTPS listener of the web UI. Ports below 1024 need CAP_NET_BIND_SERVICE
+# (install.sh --port 443 adds it in a drop-in).
+listen = ":8443"
+
+# The URL you type into the browser. Its host name goes into the
+# self-signed bootstrap certificate, and requests with another Origin are
+# rejected (CSRF protection). Set it to the reverse proxy's URL if you use one.
+base_url = "https://catherium.example.internal:8443"
+
+data_dir = "/var/lib/catherium"
+
+# App key: protects TOTP secrets, the TLS key and the audit chain. A path
+# ending in .cred is an encrypted systemd credential (systemd >= 250);
+# under systemd the service reads it from $CREDENTIALS_DIRECTORY.
+app_key_file = "/etc/catherium/credentials/catherium-app-key.cred"
+
+# Reverse proxies whose X-Forwarded-For header is trusted (IPs or CIDRs).
+# Leave empty when browsers connect directly.
+trusted_proxies = []
+
+[session]
+idle_minutes = 30   # sign out after this much inactivity
+max_hours    = 12   # sign out after this long, active or not
+
+[collect]
+metrics_interval = "30s"   # CPU, memory, load, network, disk, time offset
+facts_interval   = "1h"    # OS, interfaces, DNS, NTP, file systems
+workers          = 8       # systems polled in parallel
+command_timeout  = "20s"
+connect_timeout  = "10s"
+metrics_retain   = "48h"   # raw samples kept for the graphs
+
+[updates]
+# Shows a note in the web UI when a newer Catherium release exists on
+# GitHub. Only the public release list is requested; nothing is sent.
+check = true
+repo  = "ArgonHC/Catherium"
+
+[log]
+level = "info"   # debug, info, warn, error

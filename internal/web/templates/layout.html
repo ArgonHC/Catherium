@@ -1,0 +1,52 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}} · Catherium</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+{{if and .User.ID (not .User.MustChangePassword)}}
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="/"><img src="/static/favicon.svg" alt="" width="22" height="22"> Catherium</a>
+    <nav>
+      <a href="/" class="{{if eq .Nav "dashboard"}}active{{end}}">Dashboard</a>
+      <a href="/systems/new" class="{{if eq .Nav "systems"}}active{{end}}">Add system</a>
+      <div class="nav-sep">Administration</div>
+      <a href="/users" class="{{if eq .Nav "users"}}active{{end}}">Users</a>
+      <a href="/settings" class="{{if eq .Nav "settings"}}active{{end}}">Settings</a>
+      <a href="/audit" class="{{if eq .Nav "audit"}}active{{end}}">Audit log</a>
+    </nav>
+    <div class="sidebar-foot">
+      <a href="/account" class="{{if eq .Nav "account"}}active{{end}}">{{.User.Username}}</a>
+      <div class="foot-actions">
+        <button type="button" class="btn small ghost" data-theme-toggle title="Toggle light/dark">Theme</button>
+        <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small ghost">Sign out</button></form>
+      </div>
+      <span class="muted tiny">{{.Version}}</span>
+      {{if .Update.Available}}<a class="badge ok tiny" href="/settings#updates">Update: {{.Update.Latest.Tag}}</a>{{end}}
+    </div>
+  </aside>
+  <main class="content">
+    {{if .Sealed}}<div class="banner bad"><strong>Catherium is sealed.</strong> Stored SSH keys and passwords are locked, so no system is polled. <a href="/unseal">Unseal now</a></div>{{end}}
+    {{if .Update.Available}}<div class="banner info" role="status"><strong>Update available: {{.Update.Latest.Tag}}</strong> (installed {{.Version}}) · <a href="{{.Update.Latest.URL}}" target="_blank" rel="noopener noreferrer">Release notes</a> · <a href="/settings#updates">How to update</a></div>{{end}}
+    {{with .Flash}}<div class="flash ok" role="status">{{.}}</div>{{end}}
+    {{with .FlashErr}}<div class="flash bad" role="alert">{{.}}</div>{{end}}
+    {{template "content" .}}
+  </main>
+</div>
+{{else}}
+<main class="auth">
+  <div class="auth-brand"><img src="/static/favicon.svg" alt="" width="28" height="28"> Catherium</div>
+  {{with .Flash}}<div class="flash ok" role="status">{{.}}</div>{{end}}
+  {{with .FlashErr}}<div class="flash bad" role="alert">{{.}}</div>{{end}}
+  {{template "content" .}}
+</main>
+{{end}}
+</body>
+</html>{{end}}

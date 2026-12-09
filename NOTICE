@@ -1,0 +1,22 @@
+Catherium
+Copyright 2026 The Catherium Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Portions (selfupdate, qr, terminal helpers, web UI styles, installer
+scripts) are derived from Iridium (https://github.com/ArgonHC/iridium-ca),
+Apache License 2.0.
+
+Third-party components compiled into the binary:
+
+- golang.org/x/crypto, golang.org/x/sys, golang.org/x/term
+  BSD 3-Clause License, Copyright The Go Authors
+- modernc.org/sqlite and its modernc.org dependencies
+  BSD 3-Clause License, Copyright The Sqlite Authors / Jan Mercl
+  (SQLite itself is in the public domain)
+- github.com/BurntSushi/toml
+  MIT License, Copyright TOML authors
+- github.com/dustin/go-humanize, github.com/google/uuid,
+  github.com/mattn/go-isatty, github.com/ncruces/go-strftime,
+  github.com/remyoudompheng/bigfft (dependencies of modernc.org/sqlite)
+  MIT / BSD-style licenses, see their repositories

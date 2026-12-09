@@ -1,0 +1,62 @@
+[Unit]
+Description=Catherium server manager
+Documentation=https://github.com/ArgonHC/Catherium
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=catherium
+Group=catherium
+ExecStart=/opt/catherium/current/catherium --config /etc/catherium/catherium.toml serve
+Restart=on-failure
+RestartSec=5s
+# Exit code 78: not initialised yet (run 'catherium setup') — do not restart-loop.
+RestartPreventExitStatus=78
+TimeoutStopSec=30s
+
+# Secrets: decrypted by systemd at start, never stored in plain text on disk.
+LoadCredentialEncrypted=catherium-app-key:/etc/catherium/credentials/catherium-app-key.cred
+# Auto-unseal (optional) is added by enable-auto-unseal.sh as a drop-in.
+
+# The web UI listens on an unprivileged port (8443) by default; install.sh
+# adds CAP_NET_BIND_SERVICE in a drop-in only when you choose a port < 1024.
+# Syslog (514/udp) and SNMP traps (162/udp) will need it from 0.2/0.3 on.
+AmbientCapabilities=
+CapabilityBoundingSet=
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+ReadWritePaths=/var/lib/catherium /var/backups/catherium
+ReadOnlyPaths=/etc/catherium
+StateDirectory=catherium
+StateDirectoryMode=0700
+LimitNOFILE=65536
+# Keep decrypted SSH keys and passwords out of core dumps.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

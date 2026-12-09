@@ -1,0 +1,101 @@
+{{define "content"}}
+{{$s := .Data.Sys}}{{$f := $s.Facts}}{{$l := .Data.Last}}
+<div class="page-head">
+  <div><h1><span class="dot {{.Data.Status}}"></span>{{$s.Name}}</h1>
+  <span class="muted">{{.Data.Label}} · {{$s.Target}} · last contact {{ago $s.LastSeen}}</span></div>
+  <div class="btn-row">
+    <form method="post" action="/systems/{{$s.ID}}/refresh"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">Refresh now</button></form>
+    <a class="btn" href="/systems/{{$s.ID}}/setup">Setup command</a>
+    <a class="btn" href="/systems/{{$s.ID}}/edit">Edit</a>
+  </div>
+</div>
+
+{{if and $s.LastError (gt $s.LastErrorAt.Unix $s.LastSeen.Unix)}}<div class="flash bad"><strong>Last error ({{datetime $s.LastErrorAt}}):</strong> {{$s.LastError}}</div>{{end}}
+
+{{if ne $s.HostKeyStatus "trusted"}}
+<section class="card highlight" id="hostkey">
+  {{if eq $s.HostKeyStatus "changed"}}
+  <h2 class="text-bad">The host key changed</h2>
+  <p>{{$s.Name}} presented a <strong>different host key</strong> than the one you trusted. This happens after a reinstall or when the address now points to another machine, but it can also mean that someone intercepts the connection. Catherium does not connect until you decide.</p>
+  <dl class="kv"><dt>Trusted key</dt><dd class="fp">{{$s.HostKeyFingerprint}}</dd><dt>Presented key</dt><dd class="fp">{{$s.PendingKeyFingerprint}}</dd></dl>
+  {{else}}
+  <h2>Confirm the host key</h2>
+  {{if $s.PendingKey}}
+  <p>Compare this fingerprint with the output of the setup command or of <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> on the system:</p>
+  <p class="fp"><strong>{{$s.PendingKeyFingerprint}}</strong></p>
+  {{else}}
+  <p>Catherium has not seen the host key of {{$s.Name}} yet. Run the <a href="/systems/{{$s.ID}}/setup">setup command</a> first if you have not, then fetch the key.</p>
+  {{end}}
+  {{end}}
+  <div class="btn-row">
+    <form method="post" action="/systems/{{$s.ID}}/hostkey/fetch"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">{{if $s.PendingKey}}Fetch again{{else}}Fetch host key{{end}}</button></form>
+    {{if $s.PendingKey}}
+    <form method="post" action="/systems/{{$s.ID}}/hostkey/trust"{{if eq $s.HostKeyStatus "changed"}} data-confirm="Trust the NEW host key of {{$s.Name}}? Only do this if you know why it changed."{{end}}>
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="fingerprint" value="{{$s.PendingKeyFingerprint}}">
+      <button class="btn {{if eq $s.HostKeyStatus "changed"}}danger{{else}}primary{{end}}">The fingerprint matches: trust it</button>
+    </form>
+    {{end}}
+  </div>
+</section>
+{{end}}
+
+{{if .Data.Has}}
+<div class="kpis">
+  <div class="kpi"><div class="label">CPU</div><div class="value">{{pctp $l.CPU}}</div>{{.Data.CPUSpark}}</div>
+  <div class="kpi"><div class="label">Memory</div><div class="value">{{pct $l.MemPct}}</div><div class="muted small">{{bytes $l.MemUsed}} of {{bytes $l.MemTotal}}{{if $l.SwapTotal}} · swap {{pct $l.SwapPct}}{{end}}</div>{{.Data.MemSpark}}</div>
+  <div class="kpi"><div class="label">Load (1/5/15 min)</div><div class="value">{{fmtf $l.Load1}}</div><div class="muted small">{{fmtf $l.Load5}} · {{fmtf $l.Load15}}{{with $f.CPUs}} · {{.}} CPUs{{end}}</div></div>
+  <div class="kpi"><div class="label">Network</div><div class="value small">{{rate $l.NetRx}} ↓</div><div class="muted small">{{rate $l.NetTx}} ↑</div></div>
+  <div class="kpi"><div class="label">Clock offset</div><div class="value"><span class="badge {{offClass $l.TimeOff}}">{{offset $l.TimeOff}}</span></div><div class="muted small">NTP synchronised: {{with $f.NTPSynced}}{{.}}{{else}}unknown{{end}}</div></div>
+  <div class="kpi"><div class="label">Uptime</div><div class="value">{{uptime $l.Uptime}}</div></div>
+</div>
+<p class="muted tiny">Sparklines: last 2 hours ({{.Data.Samples}} samples). Long-term graphs follow in Catherium 0.2.</p>
+{{end}}
+
+<div class="grid two">
+  <section class="card">
+    <h2>System</h2>
+    <dl class="kv">
+      <dt>Host name</dt><dd>{{with $f.Hostname}}{{.}}{{else}}—{{end}}{{with $f.FQDN}}{{if ne . $f.Hostname}} <span class="muted">({{.}})</span>{{end}}{{end}}</dd>
+      <dt>Operating system</dt><dd>{{with $f.OS}}{{.}}{{else}}—{{end}}</dd>
+      <dt>Kernel</dt><dd>{{with $f.Kernel}}{{.}} {{$f.Arch}}{{else}}—{{end}}</dd>
+      <dt>Platform</dt><dd>{{with $f.Virt}}{{.}}{{else}}—{{end}}</dd>
+      <dt>CPU</dt><dd>{{with $f.CPUModel}}{{.}}{{else}}—{{end}}{{with $f.CPUs}} ({{.}} logical){{end}}</dd>
+      <dt>Memory</dt><dd>{{if $f.MemTotal}}{{bytes $f.MemTotal}}{{else}}—{{end}}</dd>
+      <dt>Time zone</dt><dd>{{with $f.Timezone}}{{.}}{{else}}—{{end}}</dd>
+      <dt>Package manager</dt><dd>{{with $f.PkgManager}}{{.}}{{else}}—{{end}}</dd>
+      <dt>Inventory from</dt><dd>{{datetime $s.FactsAt}}</dd>
+    </dl>
+  </section>
+  <section class="card">
+    <h2>Name resolution and time</h2>
+    <dl class="kv">
+      <dt>DNS servers</dt><dd>{{with $f.DNSServers}}{{join . ", "}}{{else}}—{{end}}</dd>
+      <dt>Search domains</dt><dd>{{with $f.SearchDomain}}{{join . ", "}}{{else}}—{{end}}</dd>
+      <dt>Reverse DNS</dt><dd>{{range $f.ReverseDNS}}<div class="small mono">{{.}}</div>{{else}}—{{end}}</dd>
+      <dt>NTP servers</dt><dd>{{with $f.NTPServers}}{{join . ", "}}{{else}}—{{end}}</dd>
+      <dt>Default route</dt><dd>{{with $f.DefaultRoute}}{{.}}{{else}}—{{end}}</dd>
+      <dt>Host key</dt><dd class="fp small">{{with $s.HostKeyFingerprint}}{{.}}{{else}}not trusted yet{{end}}</dd>
+    </dl>
+  </section>
+</div>
+
+<section class="card flush">
+  <h2 class="pad">Network interfaces</h2>
+  {{if $f.Interfaces}}
+  <table class="data compact"><thead><tr><th>Interface</th><th>State</th><th>VLAN</th><th>Addresses</th><th>MAC</th><th class="num">MTU</th></tr></thead><tbody>
+  {{range $f.Interfaces}}<tr><td class="mono">{{.Name}}{{with .Parent}} <span class="muted">on {{.}}</span>{{end}}</td><td>{{with .State}}<span class="badge {{if eq . "UP"}}ok{{else if eq . "DOWN"}}bad{{end}}">{{.}}</span>{{end}}</td><td>{{if .VLAN}}{{.VLAN}}{{end}}</td><td class="mono small">{{join .Addresses ", "}}</td><td class="mono small">{{.MAC}}</td><td class="num">{{if .MTU}}{{.MTU}}{{end}}</td></tr>{{end}}
+  </tbody></table>
+  {{else}}<p class="muted pad empty">No data yet.</p>{{end}}
+</section>
+
+<section class="card flush">
+  <h2 class="pad">Filesystems</h2>
+  {{if $f.Filesystems}}
+  <table class="data compact"><thead><tr><th>Mount point</th><th>Device</th><th>Type</th><th>Usage</th><th class="num">Used</th><th class="num">Size</th></tr></thead><tbody>
+  {{range $f.Filesystems}}<tr><td class="mono">{{.Mount}}</td><td class="mono small">{{.Device}}</td><td>{{.Type}}</td><td><div class="meter" data-pct="{{fsPct .}}"><span class="track"><span class="fill"></span></span><span class="val">—</span></div></td><td class="num">{{bytes .Used}}</td><td class="num">{{bytes .Size}}</td></tr>{{end}}
+  </tbody></table>
+  {{else}}<p class="muted pad empty">No data yet.</p>{{end}}
+</section>
+
+{{with $s.Notes}}<section class="card"><h2>Notes</h2><p class="wrap">{{.}}</p></section>{{end}}
+{{end}}

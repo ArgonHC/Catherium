@@ -1,0 +1,78 @@
+{{define "content"}}
+<div class="page-head"><h1>Settings</h1></div>
+
+<form method="post" action="/settings" class="card" id="ssh">
+  <h2>Managed systems</h2>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="form-grid">
+    <label class="field">Service user created on new systems<input name="service_user" value="{{.Data.Settings.ServiceUser}}" required maxlength="32" pattern="[a-z_][a-z0-9_\-]{0,31}"></label>
+    <label class="field">Allowed source addresses for Catherium's key <span class="muted small">(optional: Catherium's IP or network, comma-separated)</span><input name="source_addresses" value="{{.Data.Settings.SourceAddresses}}" placeholder="192.168.1.5, 2001:db8::5" maxlength="500"></label>
+  </div>
+  <p class="muted small">With source addresses set, the key in the setup command works only from these addresses (<code>from=</code> in <code>authorized_keys</code>). Set it once Catherium's address is fixed.</p>
+  <button class="btn primary">Save</button>
+  <h3>Catherium's SSH public key</h3>
+  <pre id="pubkey" class="wrap">{{.Data.PublicKey}}</pre>
+  <button type="button" class="btn small" data-copy="#pubkey">Copy</button>
+</form>
+
+<section class="card" id="tls">
+  <h2>HTTPS certificate</h2>
+  {{with .Data.TLS}}
+  <dl class="kv">
+    <dt>Status</dt><dd>{{if .SelfSigned}}<span class="badge warn">self-signed</span> Browsers warn until you install a certificate from your CA.{{else}}<span class="badge ok">installed</span>{{end}}</dd>
+    <dt>Subject</dt><dd>{{.Subject}}</dd>
+    <dt>Issuer</dt><dd>{{.Issuer}}</dd>
+    <dt>Names</dt><dd>{{join .DNSNames ", "}} {{join .IPs ", "}}</dd>
+    <dt>Valid until</dt><dd>{{datetime .NotAfter}} <span class="badge {{if lt .DaysLeft 14}}bad{{else if lt .DaysLeft 30}}warn{{else}}ok{{end}}">{{.DaysLeft}} days</span></dd>
+    <dt>SHA-256</dt><dd class="fp small">{{.Fingerprint}}</dd>
+  </dl>
+  {{end}}
+  <details {{if .Data.TLS.SelfSigned}}open{{end}}>
+    <summary><strong>Install a certificate (for example from Iridium)</strong></summary>
+    <p>Issue a TLS server certificate for <strong>{{join .Data.Hosts ", "}}</strong> in your CA and upload it with its private key (PEM). Unencrypted keys only; they are stored encrypted with Catherium's app key.</p>
+    <form method="post" action="/settings/tls" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="form-grid">
+        <label class="field">Certificate (PEM, may include the chain)<input type="file" name="cert" accept=".pem,.crt,.cer"></label>
+        <label class="field">Private key (PEM)<input type="file" name="key" accept=".pem,.key"></label>
+        <label class="field span2">Intermediate certificates (optional)<input type="file" name="chain" accept=".pem,.crt,.cer"></label>
+      </div>
+      <details><summary class="small muted">Paste PEM text instead</summary>
+        <label class="field">Certificate<textarea name="cert_text" rows="4" class="mono" spellcheck="false"></textarea></label>
+        <label class="field">Private key<textarea name="key_text" rows="4" class="mono" spellcheck="false"></textarea></label>
+        <label class="field">Intermediates<textarea name="chain_text" rows="3" class="mono" spellcheck="false"></textarea></label>
+      </details>
+      <button class="btn primary">Install certificate</button>
+    </form>
+  </details>
+  {{if not .Data.TLS.SelfSigned}}
+  <form method="post" action="/settings/tls/self-signed" data-confirm="Replace the installed certificate with a self-signed one?"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small">Switch back to a self-signed certificate</button></form>
+  {{end}}
+</section>
+
+<form method="post" action="/settings/passphrase" class="card narrow" id="passphrase">
+  <h2>Unseal passphrase</h2>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label class="field">Current passphrase<input type="password" name="current" required autocomplete="off"></label>
+  <label class="field">New passphrase <span class="muted small">(16+ characters)</span><input type="password" name="new" minlength="16" required autocomplete="new-password"></label>
+  <label class="field">Repeat<input type="password" name="repeat" minlength="16" required autocomplete="new-password"></label>
+  <button class="btn">Change passphrase</button>
+</form>
+
+<section class="card" id="updates">
+  <h2>Updates</h2>
+  <dl class="kv">
+    <dt>Installed</dt><dd>{{.Version}}</dd>
+    <dt>Latest release</dt><dd>{{with .Update.Latest.Tag}}{{.}}{{else}}unknown{{end}}{{if .Update.Available}} <span class="badge ok">update available</span>{{end}}</dd>
+    <dt>Last check</dt><dd>{{datetime .Update.Checked}}{{with .Update.Err}} <span class="text-bad small">{{.}}</span>{{end}}</dd>
+  </dl>
+  <form method="post" action="/settings/update-check"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small">Check now</button></form>
+  <p>Update with <code>sudo /opt/catherium/update.sh</code>: it verifies the release signature, makes a backup and rolls back automatically if the new version does not start.</p>
+</section>
+
+<section class="card">
+  <h2>Seal</h2>
+  <p class="muted">Sealing locks all stored credentials immediately, for example if you suspect that someone else has access to this browser session.</p>
+  <form method="post" action="/seal" data-confirm="Seal Catherium now? Polling stops until someone unseals it."><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger">Seal now</button></form>
+</section>
+{{end}}

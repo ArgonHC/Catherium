@@ -1,0 +1,11 @@
+{{define "content"}}
+<form method="post" action="/reauth" class="card narrow">
+  <h1>Confirm it's you</h1>
+  <p class="muted">This action needs a fresh confirmation. It stays valid for five minutes.</p>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="next" value="{{.Data.Next}}">
+  <label class="field">Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+  <label class="field">Authenticator code<input name="code" autocomplete="one-time-code" inputmode="numeric" required maxlength="20"></label>
+  <button class="btn primary wide">Confirm</button>
+</form>
+{{end}}

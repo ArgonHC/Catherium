@@ -1,0 +1,114 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          go version
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then echo "gofmt needed:"; echo "$unformatted"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: Tests with the race detector
+        run: go test -race -count=1 ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: shellcheck
+        run: shellcheck -S warning scripts/*.sh
+      - name: Build
+        run: make build && ./catherium version
+
+  install:
+    # Full life cycle on a real systemd host: install.sh, setup, start,
+    # health check, update.sh to a newer build, rollback, uninstall.
+    runs-on: ubuntu-24.04
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build two versions
+        run: |
+          make build VERSION=v0.0.1-ci && mv catherium /tmp/catherium-old
+          make build VERSION=v0.0.2-ci && mv catherium /tmp/catherium-new
+      - name: Install
+        run: sudo ./scripts/install.sh --binary /tmp/catherium-old --non-interactive --host localhost --no-start
+      - name: Setup and start
+        env:
+          CATHERIUM_ADMIN_PASSWORD: ci owner password 1
+          CATHERIUM_UNSEAL_PASSPHRASE: ci unseal passphrase 1
+        run: |
+          sudo -E catherium setup --admin owner --yes
+          sudo systemctl enable --now catherium
+          for i in $(seq 1 30); do curl -fsk https://127.0.0.1:8443/healthz && break; sleep 1; done
+          curl -fsk https://127.0.0.1:8443/healthz
+          sudo catherium doctor
+          sudo catherium audit verify
+          sudo systemd-analyze security catherium.service --no-pager | tail -n 1
+      - name: Update and roll back
+        run: |
+          sudo /opt/catherium/update.sh --binary /tmp/catherium-new --yes
+          test "$(readlink -f /opt/catherium/current)" = /opt/catherium/releases/v0.0.2-ci
+          ls -l /var/backups/catherium/
+          sudo /opt/catherium/update.sh --rollback --yes
+          test "$(readlink -f /opt/catherium/current)" = /opt/catherium/releases/v0.0.1-ci
+          curl -fsk https://127.0.0.1:8443/healthz
+      - name: Logs
+        if: always()
+        run: sudo journalctl -u catherium --no-pager -n 100
+      - name: Uninstall
+        run: |
+          sudo /opt/catherium/uninstall.sh
+          ! systemctl is-active --quiet catherium
+
+  installer:
+    # Platform detection, package installation and release signature checks
+    # of install.sh on every supported distribution (containers without
+    # systemd, so the service itself is not started here).
+    name: installer (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:12
+          - debian:13
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - rockylinux/rockylinux:9
+          - almalinux:10
+          - opensuse/leap:15.6
+    container: ${{ matrix.image }}
+    steps:
+      - name: Prepare container
+        run: |
+          if ! command -v tar >/dev/null || ! command -v gzip >/dev/null; then
+            if command -v zypper >/dev/null; then zypper --non-interactive install --no-recommends tar gzip
+            elif command -v dnf >/dev/null; then dnf install -y tar gzip
+            elif command -v apt-get >/dev/null; then apt-get update && apt-get install -y tar gzip
+            fi
+          fi
+      - uses: actions/checkout@v4
+      - name: Self-test (detect, install prerequisites, verify signatures)
+        run: bash scripts/install.sh --self-test
+      - name: Requirement check (informational)
+        run: bash scripts/install.sh --check-only || true

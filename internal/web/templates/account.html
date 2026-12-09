@@ -1,0 +1,25 @@
+{{define "content"}}
+<div class="page-head"><h1>Account</h1></div>
+<div class="grid two">
+  <section class="card">
+    <h2>{{.Data.U.Username}}</h2>
+    <dl class="kv">
+      <dt>Two-factor</dt><dd>{{if .Data.U.TOTPEnabled}}<span class="badge ok">TOTP active</span>{{else}}<span class="badge warn">not set up</span>{{end}}</dd>
+      <dt>Recovery codes</dt><dd>{{.Data.U.RecoveryCodesLeft}} left</dd>
+      <dt>Last sign-in</dt><dd>{{datetime .Data.U.LastLogin}}</dd>
+    </dl>
+    <div class="btn-row">
+      <a class="btn" href="/account/password">Change password</a>
+      <form method="post" action="/account/recovery-codes" data-confirm="Create new recovery codes? The old ones stop working."><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">New recovery codes</button></form>
+    </div>
+    <p class="muted small">To move TOTP to a new phone, ask another user to reset your two-factor authentication, or sign in with a recovery code and have it reset.</p>
+  </section>
+  <section class="card">
+    <h2>Active sessions</h2>
+    <table class="data compact"><thead><tr><th>Address</th><th>Started</th><th>Last activity</th></tr></thead><tbody>
+    {{range .Data.Sessions}}<tr><td class="mono small">{{.IP}}{{if .Current}} <span class="badge ok">this one</span>{{end}}<div class="muted tiny wrap">{{.Agent}}</div></td><td class="small">{{datetime .Created}}</td><td class="small">{{ago .LastSeen}}</td></tr>{{end}}
+    </tbody></table>
+    <form method="post" action="/account/sessions/revoke"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small">Sign out all other sessions</button></form>
+  </section>
+</div>
+{{end}}

@@ -1,0 +1,175 @@
+// Package config loads /etc/catherium/catherium.toml.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+// DefaultPath is the configuration file used when --config is not given.
+const DefaultPath = "/etc/catherium/catherium.toml"
+
+// Config is the complete configuration.
+type Config struct {
+	Server  Server  `toml:"server"`
+	Session Session `toml:"session"`
+	Collect Collect `toml:"collect"`
+	Updates Updates `toml:"updates"`
+	Log     Log     `toml:"log"`
+}
+
+// Server holds listener and storage settings.
+type Server struct {
+	Listen     string `toml:"listen"`       // ":8443"
+	BaseURL    string `toml:"base_url"`     // https://catherium.example.internal:8443
+	DataDir    string `toml:"data_dir"`     // /var/lib/catherium
+	AppKeyFile string `toml:"app_key_file"` // /etc/catherium/credentials/catherium-app-key.cred
+	// TrustedProxies lists reverse proxies whose X-Forwarded-For is used
+	// for the client address. Empty: the TCP peer is the client.
+	TrustedProxies []string `toml:"trusted_proxies"`
+}
+
+// Session controls web sessions.
+type Session struct {
+	IdleMinutes int `toml:"idle_minutes"`
+	MaxHours    int `toml:"max_hours"`
+}
+
+// Collect controls how often systems are polled.
+type Collect struct {
+	MetricsInterval Duration `toml:"metrics_interval"` // 30s
+	FactsInterval   Duration `toml:"facts_interval"`   // 1h
+	Workers         int      `toml:"workers"`          // concurrent SSH polls
+	CommandTimeout  Duration `toml:"command_timeout"`  // 20s
+	ConnectTimeout  Duration `toml:"connect_timeout"`  // 10s
+	MetricsRetain   Duration `toml:"metrics_retain"`   // 48h (raw samples)
+}
+
+// Updates controls the GitHub release check for Catherium itself.
+type Updates struct {
+	Check bool   `toml:"check"`
+	Repo  string `toml:"repo"`
+}
+
+// Log controls logging.
+type Log struct {
+	Level string `toml:"level"`
+}
+
+// Duration parses TOML strings such as "30s" or "1h".
+type Duration struct{ time.Duration }
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, err := time.ParseDuration(string(b))
+	if err != nil {
+		return err
+	}
+	d.Duration = v
+	return nil
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
+
+// Default returns the built-in defaults.
+func Default() *Config {
+	return &Config{
+		Server:  Server{Listen: ":8443", DataDir: "/var/lib/catherium", AppKeyFile: "/etc/catherium/credentials/catherium-app-key.cred"},
+		Session: Session{IdleMinutes: 30, MaxHours: 12},
+		Collect: Collect{MetricsInterval: Duration{30 * time.Second}, FactsInterval: Duration{time.Hour}, Workers: 8,
+			CommandTimeout: Duration{20 * time.Second}, ConnectTimeout: Duration{10 * time.Second}, MetricsRetain: Duration{48 * time.Hour}},
+		Updates: Updates{Check: true, Repo: "ArgonHC/Catherium"},
+		Log:     Log{Level: "info"},
+	}
+}
+
+// Load reads path on top of the defaults and validates the result.
+func Load(path string) (*Config, error) {
+	c := Default()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	md, err := toml.Decode(string(b), c)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if und := md.Undecoded(); len(und) > 0 {
+		var keys []string
+		for _, k := range und {
+			keys = append(keys, k.String())
+		}
+		return nil, fmt.Errorf("%s: unknown settings: %s", path, strings.Join(keys, ", "))
+	}
+	return c, c.Validate()
+}
+
+// Validate checks the configuration for obvious mistakes.
+func (c *Config) Validate() error {
+	var errs []error
+	if _, _, err := net.SplitHostPort(c.Server.Listen); err != nil {
+		errs = append(errs, fmt.Errorf("server.listen %q: %w", c.Server.Listen, err))
+	}
+	if c.Server.BaseURL == "" {
+		errs = append(errs, errors.New("server.base_url is required (e.g. https://catherium.example.internal:8443)"))
+	} else if u, err := url.Parse(c.Server.BaseURL); err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
+		errs = append(errs, fmt.Errorf("server.base_url %q must be an https:// URL without a path", c.Server.BaseURL))
+	}
+	if !strings.HasPrefix(c.Server.DataDir, "/") {
+		errs = append(errs, errors.New("server.data_dir must be an absolute path"))
+	}
+	for _, p := range c.Server.TrustedProxies {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				errs = append(errs, fmt.Errorf("server.trusted_proxies: %q is neither an IP address nor a CIDR", p))
+			}
+		}
+	}
+	if c.Session.IdleMinutes < 5 || c.Session.IdleMinutes > 24*60 {
+		errs = append(errs, errors.New("session.idle_minutes must be between 5 and 1440"))
+	}
+	if c.Session.MaxHours < 1 || c.Session.MaxHours > 168 {
+		errs = append(errs, errors.New("session.max_hours must be between 1 and 168"))
+	}
+	if c.Collect.MetricsInterval.Duration < 10*time.Second {
+		errs = append(errs, errors.New("collect.metrics_interval must be at least 10s"))
+	}
+	if c.Collect.FactsInterval.Duration < time.Minute {
+		errs = append(errs, errors.New("collect.facts_interval must be at least 1m"))
+	}
+	if c.Collect.Workers < 1 || c.Collect.Workers > 64 {
+		errs = append(errs, errors.New("collect.workers must be between 1 and 64"))
+	}
+	if c.Collect.CommandTimeout.Duration < time.Second || c.Collect.ConnectTimeout.Duration < time.Second {
+		errs = append(errs, errors.New("collect.command_timeout and collect.connect_timeout must be at least 1s"))
+	}
+	if c.Collect.MetricsRetain.Duration < time.Hour {
+		errs = append(errs, errors.New("collect.metrics_retain must be at least 1h"))
+	}
+	if c.Updates.Repo != "" && strings.Count(c.Updates.Repo, "/") != 1 {
+		errs = append(errs, errors.New("updates.repo must look like owner/name"))
+	}
+	switch c.Log.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, errors.New("log.level must be debug, info, warn or error"))
+	}
+	return errors.Join(errs...)
+}
+
+// Host returns the host name (without port) of the base URL.
+func (c *Config) Host() string {
+	u, err := url.Parse(c.Server.BaseURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}

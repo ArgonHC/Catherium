@@ -1,0 +1,374 @@
+package collect
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ArgonHC/Catherium/internal/core"
+	"github.com/ArgonHC/Catherium/internal/keystore"
+	"github.com/ArgonHC/Catherium/internal/sshx"
+)
+
+// Collector polls all enabled systems with a trusted host key.
+type Collector struct {
+	Core            *core.Core
+	Pool            *sshx.Pool
+	Log             *slog.Logger
+	MetricsInterval time.Duration
+	FactsInterval   time.Duration
+	Workers         int
+	Retain          time.Duration
+
+	mu      sync.Mutex
+	prevCPU map[string]CPUCounters
+	prevNet map[string]NetCounters
+	running map[string]bool
+	subs    map[chan struct{}]struct{}
+}
+
+// New creates a collector.
+func New(c *core.Core, p *sshx.Pool, log *slog.Logger, metrics, facts time.Duration, workers int, retain time.Duration) *Collector {
+	return &Collector{Core: c, Pool: p, Log: log, MetricsInterval: metrics, FactsInterval: facts, Workers: workers, Retain: retain,
+		prevCPU: map[string]CPUCounters{}, prevNet: map[string]NetCounters{}, running: map[string]bool{}, subs: map[chan struct{}]struct{}{}}
+}
+
+// Subscribe returns a channel that receives a signal after each poll round.
+func (c *Collector) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	c.mu.Lock()
+	c.subs[ch] = struct{}{}
+	c.mu.Unlock()
+	return ch, func() {
+		c.mu.Lock()
+		delete(c.subs, ch)
+		c.mu.Unlock()
+	}
+}
+
+func (c *Collector) publish() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for ch := range c.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Run polls until ctx is cancelled.
+func (c *Collector) Run(ctx context.Context) {
+	t := time.NewTicker(c.MetricsInterval)
+	defer t.Stop()
+	prune := time.NewTicker(time.Hour)
+	defer prune.Stop()
+	c.Round(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			c.Round(ctx)
+		case <-prune.C:
+			if err := c.Core.PruneSamples(c.Retain); err != nil {
+				c.Log.Error("pruning metrics", "err", err)
+			}
+		}
+	}
+}
+
+// Round polls every eligible system once (metrics, plus facts when due).
+func (c *Collector) Round(ctx context.Context) {
+	if !c.Core.Keys.Unsealed() {
+		return
+	}
+	systems, err := c.Core.Systems()
+	if err != nil {
+		c.Log.Error("listing systems", "err", err)
+		return
+	}
+	sem := make(chan struct{}, c.Workers)
+	var wg sync.WaitGroup
+	for _, s := range systems {
+		if !s.Enabled || s.HostKeyStatus != core.HostKeyTrusted {
+			continue
+		}
+		c.mu.Lock()
+		busy := c.running[s.ID]
+		c.running[s.ID] = true
+		c.mu.Unlock()
+		if busy {
+			continue // previous poll still running (slow system)
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(s core.System) {
+			defer func() {
+				<-sem
+				c.mu.Lock()
+				delete(c.running, s.ID)
+				c.mu.Unlock()
+				wg.Done()
+			}()
+			if time.Since(s.FactsAt) > c.FactsInterval {
+				if _, err := c.PollFacts(ctx, s); err != nil {
+					c.fail(s, err)
+					return
+				}
+			}
+			if _, err := c.PollMetrics(ctx, s); err != nil {
+				c.fail(s, err)
+			}
+		}(s)
+	}
+	wg.Wait()
+	c.publish()
+}
+
+func (c *Collector) fail(s core.System, err error) {
+	if errors.Is(err, keystore.ErrSealed) || errors.Is(err, context.Canceled) {
+		return
+	}
+	c.Core.RecordError(s.ID, err)
+	c.Log.Debug("poll failed", "system", s.Name, "err", err)
+}
+
+// PollMetrics measures load, memory, disk, network and clock offset.
+func (c *Collector) PollMetrics(ctx context.Context, s core.System) (core.Sample, error) {
+	t0 := time.Now()
+	res, err := c.Pool.Run(ctx, s, MetricsScript, nil, 256<<10)
+	t1 := time.Now()
+	if err != nil {
+		return core.Sample{}, fmt.Errorf("metrics: %w", withStderr(err, res.Stderr))
+	}
+	sec := Sections(res.Stdout)
+	sm := core.Sample{SystemID: s.ID, Time: t1}
+	if remote, ok := ParseRemoteTime(sec["time"]); ok {
+		mid := t0.Add(t1.Sub(t0) / 2)
+		off := remote.Sub(mid).Seconds()
+		sm.TimeOff = &off
+	}
+	mem := ParseMeminfo(sec["meminfo"])
+	sm.MemUsed, sm.MemTotal = MemUsed(mem)
+	sm.SwapTotal = mem["SwapTotal"]
+	sm.SwapUsed = max(mem["SwapTotal"]-mem["SwapFree"], 0)
+	sm.Load1, sm.Load5, sm.Load15 = ParseLoadavg(sec["loadavg"])
+	sm.Uptime = ParseUptime(sec["uptime"])
+	if fs := ParseDF(sec["df"]); len(fs) > 0 {
+		sm.DiskUsed, sm.DiskTotal = fs[0].Used, fs[0].Size
+	}
+	cpu, cpuOK := ParseStat(sec["stat"])
+	netm, netOK := ParseNetDev(sec["netdev"])
+	c.mu.Lock()
+	if cpuOK {
+		if prev, ok := c.prevCPU[s.ID]; ok {
+			if p, ok := CPUPercent(prev, cpu); ok {
+				sm.CPU = &p
+			}
+		}
+		c.prevCPU[s.ID] = cpu
+	}
+	if netOK {
+		rx, tx := SumNet(netm)
+		cur := NetCounters{Rx: rx, Tx: tx, At: t1}
+		if prev, ok := c.prevNet[s.ID]; ok {
+			sm.NetRx, sm.NetTx = Rate(prev, cur)
+		}
+		c.prevNet[s.ID] = cur
+	}
+	c.mu.Unlock()
+	if err := c.Core.SaveSample(sm); err != nil {
+		return sm, err
+	}
+	c.Core.RecordSeen(s.ID)
+	return sm, nil
+}
+
+// PollFacts collects the inventory and stores it.
+func (c *Collector) PollFacts(ctx context.Context, s core.System) (core.Facts, error) {
+	res, err := c.Pool.Run(ctx, s, FactsScript, nil, 1<<20)
+	if err != nil {
+		return core.Facts{}, fmt.Errorf("facts: %w", withStderr(err, res.Stderr))
+	}
+	f := ParseFacts(Sections(res.Stdout))
+	f.ReverseDNS = reverseLookups(ctx, f.PrimaryIPs())
+	if err := c.Core.SaveFacts(s.ID, f); err != nil {
+		return f, err
+	}
+	return f, nil
+}
+
+func withStderr(err error, stderr []byte) error {
+	msg := strings.TrimSpace(string(stderr))
+	if msg == "" {
+		return err
+	}
+	if len(msg) > 300 {
+		msg = msg[:300] + "…"
+	}
+	return fmt.Errorf("%w: %s", err, msg)
+}
+
+// ParseFacts turns the facts script output into core.Facts.
+func ParseFacts(sec map[string][]string) core.Facts {
+	var f core.Facts
+	first := func(name string) string {
+		for _, l := range sec[name] {
+			if l = strings.TrimSpace(l); l != "" {
+				return l
+			}
+		}
+		return ""
+	}
+	f.Hostname = first("hostname")
+	f.FQDN = first("fqdn")
+	osr := ParseKeyValues(sec["osrelease"])
+	f.OSID, f.OSLike, f.OSName, f.OSVersion = osr["ID"], osr["ID_LIKE"], osr["PRETTY_NAME"], osr["VERSION_ID"]
+	if q := ParseKeyValues(sec["qnap"]); q["model"] != "" || q["version"] != "" {
+		f.OSID, f.OSName, f.OSVersion = "qnap", strings.TrimSpace("QNAP "+q["model"]+" QTS "+q["version"]), q["version"]
+	}
+	if u := sec["uname"]; len(u) >= 2 {
+		f.Kernel, f.Arch = strings.TrimSpace(u[0]), strings.TrimSpace(u[1])
+	}
+	f.Virt = parseVirt(sec["virt"], sec["dmi"])
+	if cpu := sec["cpu"]; len(cpu) > 0 {
+		for _, l := range cpu {
+			if k, v, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(k) != "" {
+				f.CPUModel = strings.Join(strings.Fields(v), " ")
+				continue
+			}
+			if n, err := strconv.Atoi(strings.TrimSpace(l)); err == nil {
+				f.CPUs = n
+			}
+		}
+	}
+	f.MemTotal = ParseMeminfo(sec["meminfo"])["MemTotal"]
+	if up := ParseUptime(sec["uptime"]); up > 0 {
+		f.BootTime = time.Now().Add(-time.Duration(up) * time.Second).Unix()
+	}
+	ifaces := map[string]*core.Interface{}
+	ParseIPLink(sec["iplink"], ifaces)
+	ParseIPAddr(sec["ipaddr"], ifaces)
+	ParseIfconfig(sec["ifconfig"], ifaces)
+	ParseIfInet6(sec["inet6"], ifaces)
+	ParseSysNet(sec["sysnet"], ifaces)
+	names := make([]string, 0, len(ifaces))
+	for n := range ifaces {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		f.Interfaces = append(f.Interfaces, *ifaces[n])
+	}
+	if r := first("route"); r != "" {
+		fl := strings.Fields(r)
+		for i := 0; i+1 < len(fl); i++ {
+			if fl[i] == "via" {
+				f.DefaultRoute = fl[i+1]
+			}
+			if fl[i] == "dev" && f.DefaultRoute != "" {
+				f.DefaultRoute += " (" + fl[i+1] + ")"
+			}
+		}
+	}
+	servers, search := ParseResolv(sec["resolv"])
+	if rc := ParseResolvectl(sec["resolvectl"]); len(rc) > 0 && (len(servers) == 0 || servers[0] == "127.0.0.53") {
+		servers = rc
+	}
+	f.DNSServers, f.SearchDomain = servers, search
+	f.NTPServers = ParseNTP(sec["ntpconf"], sec["timesync"], sec["chrony"])
+	td := ParseKeyValues(sec["timedatectl"])
+	f.NTPSynced = td["NTPSynchronized"]
+	f.Timezone = td["Timezone"]
+	if f.Timezone == "" {
+		for _, l := range sec["tz"] {
+			l = strings.TrimSpace(l)
+			if _, after, ok := strings.Cut(l, "zoneinfo/"); ok {
+				l = after
+			}
+			if l != "" {
+				f.Timezone = l
+				break
+			}
+		}
+	}
+	for _, fs := range ParseDF(sec["df"]) {
+		if keepFS(fs) {
+			f.Filesystems = append(f.Filesystems, fs)
+		}
+	}
+	f.PkgManager = first("pkg")
+	return f
+}
+
+func parseVirt(virt, dmi []string) string {
+	var vals []string
+	for _, l := range virt {
+		if l = strings.TrimSpace(l); l != "" {
+			vals = append(vals, l)
+		}
+	}
+	for _, v := range vals {
+		if v != "none" && v != "0" {
+			if _, err := strconv.Atoi(v); err == nil {
+				return "vm"
+			}
+			return v
+		}
+	}
+	vendor := strings.ToLower(strings.Join(dmi, " "))
+	for _, k := range []string{"qemu", "kvm", "vmware", "virtualbox", "xen", "microsoft", "bochs"} {
+		if strings.Contains(vendor, k) {
+			return k
+		}
+	}
+	if len(vals) > 0 && vals[0] == "none" {
+		return "physical"
+	}
+	if len(vals) > 0 && vals[len(vals)-1] == "0" {
+		return "physical"
+	}
+	return ""
+}
+
+func keepFS(fs core.FS) bool {
+	if fs.Size == 0 {
+		return false
+	}
+	switch fs.Type {
+	case "tmpfs", "devtmpfs", "overlay", "squashfs", "efivarfs", "ramfs", "proc", "sysfs", "cgroup", "cgroup2", "fuse.lxcfs", "nsfs":
+		return false
+	}
+	for _, p := range []string{"/proc", "/sys", "/dev", "/run", "/snap/"} {
+		if fs.Mount == p || strings.HasPrefix(fs.Mount, p+"/") || strings.HasPrefix(fs.Mount, p) && p == "/snap/" {
+			return false
+		}
+	}
+	return fs.Type != "" || !strings.HasPrefix(fs.Device, "tmpfs")
+}
+
+func reverseLookups(ctx context.Context, ips []string) []string {
+	var out []string
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for i, ip := range ips {
+		if i >= 8 {
+			break
+		}
+		names, err := net.DefaultResolver.LookupAddr(ctx, ip)
+		if err != nil || len(names) == 0 {
+			out = append(out, ip+" → (no PTR record)")
+			continue
+		}
+		out = append(out, ip+" → "+strings.Join(names, ", "))
+	}
+	return out
+}
