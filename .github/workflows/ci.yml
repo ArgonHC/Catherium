@@ -88,7 +88,7 @@ jobs:
         run: |
           sudo /opt/catherium/update.sh --binary /tmp/catherium-new --yes
           test "$(readlink -f /opt/catherium/current)" = /opt/catherium/releases/v0.0.2-ci
-          ls -l /var/backups/catherium/
+          sudo ls -l /var/backups/catherium/
           sudo /opt/catherium/update.sh --rollback --yes
           test "$(readlink -f /opt/catherium/current)" = /opt/catherium/releases/v0.0.1-ci
           curl -fsk https://127.0.0.1:8443/healthz
