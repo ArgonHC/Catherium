@@ -10,7 +10,17 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses SHA-256 object IDs, which actions/checkout does
+      # not support yet; fetch the commit with plain git instead.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$REF"
+          git checkout -q FETCH_HEAD
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -41,7 +51,17 @@ jobs:
     runs-on: ubuntu-24.04
     needs: test
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses SHA-256 object IDs, which actions/checkout does
+      # not support yet; fetch the commit with plain git instead.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$REF"
+          git checkout -q FETCH_HEAD
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -107,6 +127,8 @@ jobs:
             elif command -v apt-get >/dev/null; then apt-get update && apt-get install -y tar gzip
             fi
           fi
+      # Containers without git: actions/checkout downloads a tarball via the
+      # REST API, which works with SHA-256 repositories.
       - uses: actions/checkout@v4
       - name: Self-test (detect, install prerequisites, verify signatures)
         run: bash scripts/install.sh --self-test

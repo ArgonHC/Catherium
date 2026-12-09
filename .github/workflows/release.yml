@@ -30,10 +30,17 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
-          fetch-depth: 0
+      # The repository uses SHA-256 object IDs, which actions/checkout does
+      # not support yet; fetch the commit with plain git instead.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+          REF: refs/tags/${{ env.TAG }}
+        run: |
+          git init -q --object-format=sha256 .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q "https://github.com/$GITHUB_REPOSITORY" "$REF"
+          git checkout -q FETCH_HEAD
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
