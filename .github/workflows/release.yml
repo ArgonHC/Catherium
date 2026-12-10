@@ -81,6 +81,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           awk -v tag="$TAG" '$0 ~ "^## "tag {p=1; next} /^## / {p=0} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           [ -s "$RUNNER_TEMP/notes.md" ] || echo "Catherium $TAG" > "$RUNNER_TEMP/notes.md"
