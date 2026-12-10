@@ -41,7 +41,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
             fetch -q "https://github.com/$GITHUB_REPOSITORY" "$REF"
           git checkout -q FETCH_HEAD
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
