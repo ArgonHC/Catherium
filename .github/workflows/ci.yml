@@ -129,7 +129,7 @@ jobs:
           fi
       # Containers without git: actions/checkout downloads a tarball via the
       # REST API, which works with SHA-256 repositories.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Self-test (detect, install prerequisites, verify signatures)
         run: bash scripts/install.sh --self-test
       - name: Requirement check (informational)
