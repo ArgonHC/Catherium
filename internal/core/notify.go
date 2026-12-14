@@ -54,6 +54,7 @@ var Events = []EventInfo{
 	{"system.down", "system", "System unreachable"},
 	{"system.hostkey", "system", "SSH host key changed"},
 	{"system.snmp", "system", "SNMP not answering"},
+	{"system.syslog", "system", "Critical syslog messages"},
 	{"resource.cpu", "resource", "CPU busy"},
 	{"resource.memory", "resource", "Memory full"},
 	{"resource.disk", "resource", "File system or volume full"},

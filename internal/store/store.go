@@ -310,4 +310,21 @@ CREATE TABLE notify_log (
 ) STRICT;
 CREATE INDEX notify_log_ts ON notify_log(ts);
 `,
+	// 3: syslog (v0.3)
+	`
+CREATE TABLE syslog (
+	id        INTEGER PRIMARY KEY,
+	received  INTEGER NOT NULL,
+	ts        INTEGER NOT NULL DEFAULT 0,
+	system_id TEXT NOT NULL DEFAULT '',
+	source    TEXT NOT NULL,
+	host      TEXT NOT NULL DEFAULT '',
+	facility  INTEGER NOT NULL,
+	severity  INTEGER NOT NULL,
+	app       TEXT NOT NULL DEFAULT '',
+	msg       TEXT NOT NULL
+) STRICT;
+CREATE INDEX syslog_received ON syslog(received);
+CREATE INDEX syslog_system ON syslog(system_id, received);
+`,
 }

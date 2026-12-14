@@ -19,11 +19,10 @@ TimeoutStopSec=30s
 LoadCredentialEncrypted=catherium-app-key:/etc/catherium/credentials/catherium-app-key.cred
 # Auto-unseal (optional) is added by enable-auto-unseal.sh as a drop-in.
 
-# The web UI listens on an unprivileged port (8443) by default; install.sh
-# adds CAP_NET_BIND_SERVICE in a drop-in only when you choose a port < 1024.
-# Syslog (514/udp) and SNMP traps (162/udp) will need it from 0.2/0.3 on.
-AmbientCapabilities=
-CapabilityBoundingSet=
+# The syslog receiver listens on 514/udp and 514/tcp, which needs
+# CAP_NET_BIND_SERVICE (binding low ports, nothing else).
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 
 # Hardening
 NoNewPrivileges=yes

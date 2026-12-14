@@ -14,6 +14,7 @@ import (
 	"github.com/ArgonHC/Catherium/internal/core"
 	"github.com/ArgonHC/Catherium/internal/notify"
 	"github.com/ArgonHC/Catherium/internal/snmp"
+	"github.com/ArgonHC/Catherium/internal/syslog"
 	"github.com/ArgonHC/Catherium/internal/testutil"
 )
 
@@ -288,5 +289,46 @@ func TestTargetSecretsKept(t *testing.T) {
 		if strings.Contains(e.Detail, "secret-pw") {
 			t.Fatal("password in the audit log")
 		}
+	}
+}
+
+func TestSyslogAlertAndQuery(t *testing.T) {
+	c, _ := testutil.NewCore(t)
+	sys, err := c.CreateSystem(actor, core.SystemInput{Name: "pve", Address: "192.0.2.5", Port: 22, Username: "catherium",
+		AuthMethod: core.AuthCatheriumKey, Enabled: true, SSHEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	c.SaveSyslog([]syslog.Message{
+		{Received: now, Source: "192.0.2.5", SystemID: sys.ID, Facility: 3, Severity: 6, App: "cron", Msg: "job ran"},
+		{Received: now, Source: "192.0.2.5", SystemID: sys.ID, Facility: 0, Severity: 2, App: "kernel", Msg: "EXT4-fs error on sda1 50%_done"},
+		{Received: now, Source: "192.0.2.77", Facility: 1, Severity: 3, Msg: "from an allowed network"},
+	})
+	if l, _ := c.Logs(core.LogFilter{Severity: 7}); len(l) != 3 || l[0].SystemName != "" || l[1].SystemName != "pve" {
+		t.Fatalf("all logs: %+v", l)
+	}
+	if l, _ := c.Logs(core.LogFilter{Severity: 3, SystemID: sys.ID}); len(l) != 1 || l[0].SeverityName() != "crit" || l[0].FacilityName() != "kern" {
+		t.Fatalf("filtered: %+v", l)
+	}
+	if l, _ := c.Logs(core.LogFilter{Severity: 7, Text: "50%_"}); len(l) != 1 {
+		t.Fatalf("LIKE escaping: %d", len(l))
+	}
+	if l, _ := c.Logs(core.LogFilter{Severity: 7, SystemID: "-"}); len(l) != 1 {
+		t.Fatalf("unknown senders: %d", len(l))
+	}
+	m := New(c, &fakeSender{}, slog.New(slog.NewTextHandler(io.Discard, nil)), "")
+	m.Evaluate(context.Background())
+	open, _ := c.OpenAlerts(sys.ID)
+	if len(open) != 1 || open[0].Event != "system.syslog" || !strings.Contains(open[0].Detail, "EXT4") {
+		t.Fatalf("syslog alert: %+v", open)
+	}
+	m.Now = func() time.Time { return now.Add(20 * time.Minute) }
+	m.Evaluate(context.Background())
+	if open, _ = c.OpenAlerts(sys.ID); len(open) != 0 {
+		t.Fatal("syslog alert did not resolve")
+	}
+	if err := c.PruneSyslog(time.Hour); err != nil {
+		t.Fatal(err)
 	}
 }

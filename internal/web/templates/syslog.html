@@ -1,0 +1,64 @@
+{{define "logrows"}}{{range .Entries}}
+<tr data-id="{{.ID}}">
+  <td class="small nowrap" title="Sent: {{if .Time.IsZero}}unknown{{else}}{{datetime .Time}}{{end}}">{{.Received.Format "Jan 02 15:04:05"}}</td>
+  {{if $.ShowSystem}}<td class="small">{{if .SystemID}}<a href="/systems/{{.SystemID}}">{{.SystemName}}</a>{{else}}<span class="muted">{{.Source}}</span>{{end}}</td>{{end}}
+  <td><span class="badge {{sevclass .Severity}}">{{.SeverityName}}</span></td>
+  <td class="small mono">{{.FacilityName}}{{with .App}} · {{.}}{{end}}</td>
+  <td class="mono small logmsg">{{.Msg}}</td>
+</tr>{{end}}{{end}}
+{{define "content"}}
+<div class="page-head"><h1>Syslog</h1></div>
+<form method="get" action="/syslog" class="filters card">
+  <label class="field">System
+    <select name="system">
+      <option value="">All senders</option>
+      {{range .Data.Systems}}<option value="{{.ID}}" {{if eq .ID $.Data.Filter.SystemID}}selected{{end}}>{{.Name}}</option>{{end}}
+      <option value="-" {{if eq .Data.Filter.SystemID "-"}}selected{{end}}>Other allowed senders</option>
+    </select></label>
+  <label class="field">Severity
+    <select name="sev">{{range .Data.Severities}}<option value="{{.Value}}" {{if eq .Value $.Data.Filter.Severity}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <label class="field grow">Search<input name="q" value="{{.Data.Filter.Text}}" maxlength="200" placeholder="text, program or host"></label>
+  <button class="btn primary">Show</button>
+  {{if not .Data.Paged}}<label class="check"><input type="checkbox" id="syslog-live" checked> Live</label>{{end}}
+</form>
+
+<section class="card flush">
+  {{if .Data.Entries}}
+  <table class="data logs" id="syslog-table" data-newest="{{.Data.Newest}}" data-query="system={{urlquery .Data.Filter.SystemID}}&amp;sev={{.Data.Filter.Severity}}&amp;q={{urlquery .Data.Filter.Text}}">
+    <thead><tr><th>Received</th>{{if eq .Data.Filter.SystemID ""}}<th>System</th>{{end}}<th>Severity</th><th>Facility · program</th><th>Message</th></tr></thead>
+    <tbody>{{template "logrows" (dict "Entries" .Data.Entries "ShowSystem" (eq .Data.Filter.SystemID ""))}}</tbody>
+  </table>
+  {{else}}
+  <table class="data logs" id="syslog-table" data-newest="{{.Data.Newest}}" data-query="system={{urlquery .Data.Filter.SystemID}}&amp;sev={{.Data.Filter.Severity}}&amp;q={{urlquery .Data.Filter.Text}}" hidden>
+    <thead><tr><th>Received</th>{{if eq .Data.Filter.SystemID ""}}<th>System</th>{{end}}<th>Severity</th><th>Facility · program</th><th>Message</th></tr></thead><tbody></tbody>
+  </table>
+  <p class="muted empty" id="syslog-empty">No messages{{if or .Data.Filter.Text (lt .Data.Filter.Severity 7) .Data.Filter.SystemID}} match the filter{{else}} yet. See below how to send them{{end}}.</p>
+  {{end}}
+</section>
+<div class="pager">
+  {{if .Data.Paged}}<a class="btn small" href="/syslog?system={{.Data.Filter.SystemID}}&amp;sev={{.Data.Filter.Severity}}&amp;q={{.Data.Filter.Text}}">Newest</a>{{end}}
+  {{if .Data.More}}<a class="btn small" href="/syslog?system={{.Data.Filter.SystemID}}&amp;sev={{.Data.Filter.Severity}}&amp;q={{.Data.Filter.Text}}&amp;before={{.Data.Oldest}}">Older</a>{{end}}
+</div>
+
+<details class="card" {{if not .Data.Entries}}open{{end}}>
+  <summary><strong>Sending logs to Catherium</strong></summary>
+  {{if not .Data.Cfg.Enabled}}<p class="text-bad">The syslog receiver is turned off (<code>[syslog] enabled = false</code>).</p>{{end}}
+  <p>Catherium accepts messages from managed systems (their address and the addresses of their interfaces){{if .Data.Cfg.Allow}} and from {{join .Data.Cfg.Allow ", "}}{{end}}{{if .Data.Cfg.AcceptUnknown}}, and from every other sender{{end}}. Open {{with .Data.UDPPort}}{{.}}/udp{{end}}{{with .Data.TCPPort}} and {{.}}/tcp{{end}}{{with .Data.TLSPort}} and {{.}}/tcp (TLS){{end}} in Catherium's firewall for them.</p>
+  <h3>Linux with rsyslog</h3>
+  <pre id="rsyslog">echo '*.info @@{{.Data.Host}}:{{or .Data.TCPPort "514"}}' | sudo tee /etc/rsyslog.d/90-catherium.conf
+sudo systemctl restart rsyslog</pre>
+  <button type="button" class="btn small" data-copy="#rsyslog">Copy</button>
+  <p class="muted small"><code>@@</code> sends over TCP, a single <code>@</code> over UDP. Systems with only systemd-journald (for example minimal Debian 12+ containers) need the <code>rsyslog</code> package; it forwards the journal.</p>
+  {{with .Data.TLSPort}}
+  <h3>rsyslog over TLS</h3>
+  <pre>global(DefaultNetstreamDriver="gtls" DefaultNetstreamDriverCAFile="/etc/ssl/certs/ca-certificates.crt")
+*.info action(type="omfwd" target="{{$.Data.Host}}" port="{{.}}" protocol="tcp"
+              StreamDriverMode="1" StreamDriverAuthMode="x509/name" StreamDriverPermittedPeers="{{$.Data.Host}}")</pre>
+  {{end}}
+  <h3>QNAP QTS</h3>
+  <p><em>QuLog Center › Log Sender</em>: add a destination with the address <strong>{{.Data.Host}}</strong>, port {{or .Data.UDPPort .Data.TCPPort}}, protocol {{if .Data.UDPPort}}UDP{{else}}TCP{{end}}, format RFC 5424, and select the logs to send.</p>
+  <h3>Proxmox VE, OpenWrt, switches</h3>
+  <p>Proxmox VE uses rsyslog as above (install it with <code>apt install rsyslog</code> if it is missing). OpenWrt: <code>uci set system.@system[0].log_ip={{.Data.Host}}; uci set system.@system[0].log_proto=udp; uci commit; /etc/init.d/log restart</code>. Network devices: enter Catherium's address as the syslog server.</p>
+  {{with .Data.Stats}}<p class="muted small">Since the last start: {{.Accepted}} messages accepted, {{.Dropped}} dropped (rate limit), {{.Refused}} refused (unknown sender).</p>{{end}}
+</details>
+{{end}}

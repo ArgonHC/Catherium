@@ -108,6 +108,26 @@ their reach small:
 - Webhook redirects are not followed. Alert texts contain system names,
   mount points and error messages: send them only to services you trust.
 
+### Syslog, terminal and network tools
+
+- The syslog receiver accepts only managed systems and the networks in
+  `[syslog] allow`. Syslog over UDP and TCP is not authenticated: a device
+  that can forge the address of a managed system can inject messages.
+  Allow 514 only from your server networks; use TLS (`tls = ":6514"`)
+  across untrusted networks. Set `enabled = false` if you do not use it.
+- The web terminal needs a password and TOTP confirmation within the last
+  5 minutes. As the `catherium` user it has no administrator rights; when
+  you log in as another user, the password goes from the browser over
+  HTTPS to Catherium and on to the system over SSH, and is not stored.
+  Host key pinning applies as for monitoring. Opening and closing a
+  terminal is audited; the typed commands are not.
+- The terminal page relaxes the Content Security Policy for styles
+  (`style-src 'unsafe-inline'`) because xterm.js creates style elements.
+  Scripts remain restricted to Catherium's own files.
+- Network tools accept only host names and IP addresses (no options, no
+  shell syntax) and are audited. They let any Catherium user test which
+  hosts and ports are reachable from Catherium and from managed systems.
+
 ## 6. Sessions and login
 
 - Sessions expire after 30 minutes of inactivity and after 12 hours in any

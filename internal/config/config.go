@@ -21,8 +21,24 @@ type Config struct {
 	Server  Server  `toml:"server"`
 	Session Session `toml:"session"`
 	Collect Collect `toml:"collect"`
+	Syslog  Syslog  `toml:"syslog"`
 	Updates Updates `toml:"updates"`
 	Log     Log     `toml:"log"`
+}
+
+// Syslog controls the built-in syslog receiver.
+type Syslog struct {
+	Enabled bool     `toml:"enabled"`
+	UDP     string   `toml:"udp"`    // ":514", "" = off
+	TCP     string   `toml:"tcp"`    // ":514", "" = off
+	TLS     string   `toml:"tls"`    // ":6514" with Catherium's certificate, "" = off
+	Retain  Duration `toml:"retain"` // 30 days
+	// Allow lists additional senders (IPs or CIDRs) besides the managed systems.
+	Allow []string `toml:"allow"`
+	// AcceptUnknown accepts messages from any sender.
+	AcceptUnknown bool    `toml:"accept_unknown"`
+	Rate          float64 `toml:"rate"`     // messages per second and sender
+	MaxSize       int     `toml:"max_size"` // bytes per message
 }
 
 // Server holds listener and storage settings.
@@ -90,6 +106,7 @@ func Default() *Config {
 		Collect: Collect{MetricsInterval: Duration{30 * time.Second}, FactsInterval: Duration{time.Hour}, Workers: 8,
 			CommandTimeout: Duration{20 * time.Second}, ConnectTimeout: Duration{10 * time.Second}, MetricsRetain: Duration{48 * time.Hour},
 			History5m: Duration{30 * 24 * time.Hour}, History1h: Duration{400 * 24 * time.Hour}, SNMPTimeout: Duration{5 * time.Second}},
+		Syslog:  Syslog{Enabled: true, UDP: ":514", TCP: ":514", Retain: Duration{30 * 24 * time.Hour}, Rate: 200, MaxSize: 8192},
 		Updates: Updates{Check: true, Repo: "ArgonHC/Catherium"},
 		Log:     Log{Level: "info"},
 	}
@@ -163,6 +180,29 @@ func (c *Config) Validate() error {
 	}
 	if c.Collect.SNMPTimeout.Duration < 500*time.Millisecond || c.Collect.SNMPTimeout.Duration > time.Minute {
 		errs = append(errs, errors.New("collect.snmp_timeout must be between 500ms and 1m"))
+	}
+	for name, a := range map[string]string{"udp": c.Syslog.UDP, "tcp": c.Syslog.TCP, "tls": c.Syslog.TLS} {
+		if a != "" {
+			if _, _, err := net.SplitHostPort(a); err != nil {
+				errs = append(errs, fmt.Errorf("syslog.%s %q: %w", name, a, err))
+			}
+		}
+	}
+	for _, p := range c.Syslog.Allow {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				errs = append(errs, fmt.Errorf("syslog.allow: %q is neither an IP address nor a CIDR", p))
+			}
+		}
+	}
+	if c.Syslog.Retain.Duration < time.Hour {
+		errs = append(errs, errors.New("syslog.retain must be at least 1h"))
+	}
+	if c.Syslog.Rate < 1 || c.Syslog.Rate > 100000 {
+		errs = append(errs, errors.New("syslog.rate must be between 1 and 100000"))
+	}
+	if c.Syslog.MaxSize < 480 || c.Syslog.MaxSize > 65536 {
+		errs = append(errs, errors.New("syslog.max_size must be between 480 and 65536"))
 	}
 	if c.Updates.Repo != "" && strings.Count(c.Updates.Repo, "/") != 1 {
 		errs = append(errs, errors.New("updates.repo must look like owner/name"))

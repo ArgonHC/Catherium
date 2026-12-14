@@ -215,6 +215,36 @@ them nowhere until you set it up:
 Notifications are sent while Catherium is sealed as well, including the
 alert that it is sealed (after 10 minutes).
 
+### Syslog
+
+Catherium receives syslog messages on 514/udp and 514/tcp (see `[syslog]`
+in the configuration). Open these ports in Catherium's firewall for your
+systems, for example with firewalld:
+
+```bash
+sudo firewall-cmd --permanent --add-port=514/udp --add-port=514/tcp && sudo firewall-cmd --reload
+```
+
+Then point the systems at Catherium. The *Syslog* page shows the exact
+commands; for rsyslog it is
+
+```bash
+echo '*.info @@catherium.example.internal:514' | sudo tee /etc/rsyslog.d/90-catherium.conf
+sudo systemctl restart rsyslog
+```
+
+Only managed systems (their configured address and the addresses of their
+interfaces) may send. Add other senders, such as a switch, with
+`allow = ["192.168.1.2"]`. For TLS set `tls = ":6514"`; the receiver then
+uses Catherium's HTTPS certificate.
+
+### Terminal and network tools
+
+*Terminal* on a system page opens a shell in the browser, as the system's
+user with the stored credentials or as another user with a password you
+type in (not stored). *Network tools* runs ping, traceroute, DNS and port
+checks on a managed system, and DNS, port and TLS checks on Catherium.
+
 ---
 
 ## 7. Users
@@ -330,6 +360,7 @@ sudo systemctl start catherium
 | 8443/tcp | inbound | web UI (HTTPS) |
 | 22/tcp (or custom) | outbound | SSH to managed systems |
 | 161/udp | outbound | SNMP to systems with SNMP enabled |
+| 514/udp, 514/tcp | inbound | syslog from managed systems (6514/tcp with TLS, optional) |
 | 587, 465 or 25/tcp | outbound | SMTP for e-mail targets |
 | 80/443/tcp | outbound | webhook, ntfy and Gotify targets |
 | 443/tcp | outbound | `api.github.com` for the release check (optional) |

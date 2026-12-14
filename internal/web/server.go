@@ -25,6 +25,7 @@ import (
 	"github.com/ArgonHC/Catherium/internal/monitor"
 	"github.com/ArgonHC/Catherium/internal/selfupdate"
 	"github.com/ArgonHC/Catherium/internal/sshx"
+	"github.com/ArgonHC/Catherium/internal/syslog"
 	"github.com/ArgonHC/Catherium/internal/tlscert"
 )
 
@@ -44,8 +45,10 @@ type Server struct {
 	TLS       *tlscert.Manager
 	Updates   *selfupdate.Checker
 	Monitor   *monitor.Monitor
+	Syslog    *syslog.Server
 
 	sessions   *sessionStore
+	term       terminals
 	loginLimit *auth.Limiter
 	postLimit  *auth.Limiter
 	pages      map[string]*template.Template
@@ -128,6 +131,16 @@ var funcs = template.FuncMap{
 			return "info"
 		}
 		return "neutral"
+	},
+	"sevclass": sevClass,
+	"dict": func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			if k, ok := kv[i].(string); ok {
+				m[k] = kv[i+1]
+			}
+		}
+		return m
 	},
 	"add":   func(a, b int) int { return a + b },
 	"sub":   func(a, b int) int { return a - b },
@@ -285,7 +298,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /systems/{id}/hostkey/fetch", a(s.hostKeyFetch))
 	mux.Handle("POST /systems/{id}/hostkey/trust", a(s.hostKeyTrust))
 	mux.Handle("POST /systems/{id}/refresh", a(s.systemRefresh))
+	mux.Handle("GET /systems/{id}/terminal", a(s.terminalPage))
+	mux.Handle("POST /systems/{id}/terminal", a(s.terminalStart))
+	mux.Handle("GET /systems/{id}/terminal/ws", a(s.terminalSocket))
 
+	mux.Handle("GET /tools", a(s.toolsPage))
+	mux.Handle("POST /tools", a(s.toolsRun))
+	mux.Handle("GET /syslog", a(s.syslogPage))
+	mux.Handle("GET /syslog/rows", a(s.syslogRows))
 	mux.Handle("GET /notifications", a(s.notificationsPage))
 	mux.Handle("POST /notifications/thresholds", a(s.thresholdsPost))
 	mux.Handle("POST /alerts/{id}/ack", a(s.alertAck))

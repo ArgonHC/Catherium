@@ -160,24 +160,40 @@ func (s *SSHServer) serve() {
 func handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	defer ch.Close()
 	for r := range reqs {
-		if r.Type != "exec" || len(r.Payload) < 4 {
+		switch {
+		case r.Type == "pty-req" || r.Type == "window-change" || r.Type == "env":
+			r.Reply(true, nil)
+			continue
+		case r.Type == "shell":
+			r.Reply(true, nil)
+			go func() {
+				for r := range reqs {
+					r.Reply(r.Type == "window-change", nil)
+				}
+			}()
+			run(ch, exec.Command("/bin/sh"))
+			return
+		case r.Type != "exec" || len(r.Payload) < 4:
 			r.Reply(false, nil)
 			continue
 		}
 		n := binary.BigEndian.Uint32(r.Payload)
 		cmdline := string(r.Payload[4 : 4+n])
 		r.Reply(true, nil)
-		cmd := exec.Command("/bin/sh", "-c", cmdline)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = ch, ch, ch.Stderr()
-		code := 0
-		if err := cmd.Run(); err != nil {
-			if ee, ok := err.(*exec.ExitError); ok {
-				code = ee.ExitCode()
-			} else {
-				code = 127
-			}
-		}
-		ch.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, uint32(code)))
+		run(ch, exec.Command("/bin/sh", "-c", cmdline))
 		return
 	}
+}
+
+func run(ch ssh.Channel, cmd *exec.Cmd) {
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = ch, ch, ch.Stderr()
+	code := 0
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else {
+			code = 127
+		}
+	}
+	ch.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, uint32(code)))
 }

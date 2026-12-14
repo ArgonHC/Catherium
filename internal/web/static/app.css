@@ -230,3 +230,11 @@ fieldset.field legend { padding: 0 .3rem; font-weight: 600; }
 .thresholds .row input { width: 100%; min-width: 0; }
 .alert-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .4rem; }
 .alert-list li { display: flex; gap: .6rem; align-items: baseline; }
+.filters .grow { flex: 1 1 260px; }
+.filters .field { margin: 0; }
+table.logs td { vertical-align: top; }
+table.logs .logmsg { white-space: pre-wrap; word-break: break-word; min-width: 20rem; }
+.terminal-box { background: #000; border-radius: var(--radius); padding: .5rem; height: calc(100vh - 13rem); min-height: 20rem; }
+.terminal-box #terminal { height: 100%; }
+.tool-output { white-space: pre-wrap; max-height: 60vh; overflow: auto; }
+.btn-row { align-items: center; }

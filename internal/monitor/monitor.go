@@ -101,6 +101,10 @@ func (m *Monitor) Evaluate(ctx context.Context) {
 		m.Log.Error("monitor: reading samples", "err", err)
 		return
 	}
+	severeLast, severeCount, err := m.Core.SyslogSevere(now.Add(-15 * time.Minute))
+	if err != nil {
+		m.Log.Error("monitor: reading syslog", "err", err)
+	}
 	var changes []core.AlertChange
 	byID := map[string]*core.System{}
 	for i := range systems {
@@ -113,6 +117,18 @@ func (m *Monitor) Evaluate(ctx context.Context) {
 			continue
 		}
 		evaluated, conds := m.checkSystem(*s, latest[s.ID], th, now)
+		if err == nil {
+			evaluated = append(evaluated, "system.syslog")
+			if n := severeCount[s.ID]; n > 0 {
+				e := severeLast[s.ID]
+				detail := e.Msg
+				if e.App != "" {
+					detail = e.App + ": " + detail
+				}
+				conds = append(conds, cond("system.syslog", "", core.SevWarning,
+					fmt.Sprintf("%d critical syslog message(s) in the last 15 minutes", n), detail))
+			}
+		}
 		ch, err := m.Core.SyncAlerts(s.ID, evaluated, conds, now)
 		if err != nil {
 			m.Log.Error("monitor: saving alerts", "system", s.Name, "err", err)

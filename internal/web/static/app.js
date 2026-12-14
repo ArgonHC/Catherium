@@ -72,6 +72,10 @@
         var el = document.querySelector("[name='" + name + "']");
         if (!el) { return ""; }
         if (el.type === "checkbox") { return el.checked ? "on" : "off"; }
+        if (el.type === "radio") {
+          var on = document.querySelector("[name='" + name + "']:checked");
+          return on ? on.value : "";
+        }
         return el.value;
       };
       var syncShow = function () {
@@ -83,7 +87,7 @@
           if (parent && parent.hidden) { el.hidden = true; }
         });
       };
-      document.querySelectorAll("input[type=checkbox], select").forEach(function (c) { c.addEventListener("change", syncShow); });
+      document.querySelectorAll("input[type=checkbox], input[type=radio], select").forEach(function (c) { c.addEventListener("change", syncShow); });
       syncShow();
     }
     // Chart crosshair: one tooltip lists every series at the nearest time.
@@ -158,6 +162,35 @@
         var stamp = document.querySelector("[data-updated]");
         if (stamp) { stamp.textContent = "live updates paused, retrying …"; }
       };
+    }
+    // Syslog live view: fetch new rows (rendered and escaped by the server).
+    var logTable = document.getElementById("syslog-table"), live = document.getElementById("syslog-live");
+    if (logTable && live) {
+      var newest = logTable.getAttribute("data-newest") || "0", busy = false, started = Date.now();
+      var poll = function () {
+        if (!live.checked || busy || document.hidden) { return; }
+        if (Date.now() - started > 30 * 60 * 1000) { live.checked = false; return; } // keep idle sessions expiring
+        busy = true;
+        fetch("/syslog/rows?" + logTable.getAttribute("data-query") + "&after=" + encodeURIComponent(newest), { credentials: "same-origin" })
+          .then(function (r) {
+            if (!r.ok) { throw new Error(r.status); }
+            var n = r.headers.get("X-Newest");
+            return r.text().then(function (html) {
+              if (n && html.trim()) {
+                newest = n;
+                var body = logTable.tBodies[0];
+                body.insertAdjacentHTML("afterbegin", html);
+                while (body.rows.length > 1000) { body.deleteRow(-1); }
+                logTable.hidden = false;
+                var empty = document.getElementById("syslog-empty"); if (empty) { empty.hidden = true; }
+              }
+            });
+          })
+          .catch(function () { live.checked = false; })
+          .then(function () { busy = false; });
+      };
+      live.addEventListener("change", function () { started = Date.now(); poll(); });
+      setInterval(poll, 3000);
     }
   });
 })();

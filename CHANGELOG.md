@@ -4,7 +4,33 @@ All notable changes are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0 minor versions may
 change behaviour.
 
-## Unreleased
+## v0.3.0 — unreleased
+
+Logs, terminal and network tools.
+
+### Added
+- Syslog receiver (`[syslog]`): UDP and TCP on port 514, optional TLS
+  (RFC 5425) with Catherium's certificate; RFC 5424 and RFC 3164 messages,
+  octet-counted and newline framing. Senders are matched to systems by
+  their configured address and inventory addresses; other senders must be
+  listed in `allow` (or `accept_unknown = true`). Per-sender rate limit,
+  batched writes, retention (30 days by default).
+- Syslog page with filters (system, severity, text), paging and a live
+  view; the latest messages on each system page; setup instructions for
+  rsyslog, QNAP QuLog Center, Proxmox VE and OpenWrt.
+- Alert event `system.syslog` for messages with severity crit or worse.
+- Web SSH terminal (xterm.js 6) over a WebSocket: as the system's user with
+  the stored credentials, or as another user with a password that is used
+  once. Step-up authentication, single-use tickets bound to the web
+  session, same-origin check, 4 terminals per user, 15 minutes idle and 8
+  hours maximum, audit entries for opening and closing.
+- Network tools: ping, traceroute/tracepath, DNS (getent, dig/nslookup)
+  and TCP port checks on a managed system; DNS, TCP port and TLS
+  certificate checks on Catherium. Every run is audited.
+
+### Changed
+- The systemd unit grants `CAP_NET_BIND_SERVICE` (and nothing else) for
+  the syslog port 514.
 
 ### Fixed
 - Proxmox LXC and other containers were polled only sometimes: commands in

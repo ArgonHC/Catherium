@@ -5,7 +5,7 @@
   <span class="muted">{{.Data.Label}} · {{if $s.SSHEnabled}}{{$s.Target}}{{else}}{{$s.Address}}{{end}}{{with $s.SNMPVersion}} · SNMP v{{.}}{{end}} · last contact {{ago $s.LastSeen}}</span></div>
   <div class="btn-row">
     <form method="post" action="/systems/{{$s.ID}}/refresh"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">Refresh now</button></form>
-    {{if $s.SSHEnabled}}<a class="btn" href="/systems/{{$s.ID}}/setup">Setup command</a>{{end}}
+    {{if $s.SSHEnabled}}<a class="btn" href="/systems/{{$s.ID}}/terminal">Terminal</a><a class="btn" href="/systems/{{$s.ID}}/setup">Setup command</a>{{end}}
     <a class="btn" href="/systems/{{$s.ID}}/edit">Edit</a>
   </div>
 </div>
@@ -121,6 +121,13 @@
   {{else}}<p class="muted pad empty">No data yet.</p>{{end}}
 </section>
 
+<section class="card flush" id="syslog">
+  <div class="section-head"><h2>Syslog</h2><a class="btn small" href="/syslog?system={{$s.ID}}">All messages</a></div>
+  {{if .Data.Logs}}
+  <table class="data logs"><tbody>{{template "logrows" (dict "Entries" .Data.Logs "ShowSystem" false)}}</tbody></table>
+  {{else}}<p class="muted empty">No syslog messages from {{$s.Name}} yet. <a href="/syslog">How to send them</a></p>{{end}}
+</section>
+
 {{with $s.Notes}}<section class="card"><h2>Notes</h2><p class="wrap">{{.}}</p></section>{{end}}
 {{end}}
 
@@ -165,3 +172,11 @@
 </tbody></table></section>
 {{end}}
 {{end}}
+
+{{define "logrows"}}{{range .Entries}}
+<tr>
+  <td class="small nowrap" title="Sent: {{if .Time.IsZero}}unknown{{else}}{{datetime .Time}}{{end}}">{{.Received.Format "Jan 02 15:04:05"}}</td>
+  <td><span class="badge {{sevclass .Severity}}">{{.SeverityName}}</span></td>
+  <td class="small mono">{{.FacilityName}}{{with .App}} · {{.}}{{end}}</td>
+  <td class="mono small logmsg">{{.Msg}}</td>
+</tr>{{end}}{{end}}

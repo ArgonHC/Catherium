@@ -1,12 +1,16 @@
 package web
 
 import (
+	"context"
+	"github.com/coder/websocket"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +24,7 @@ import (
 	"github.com/ArgonHC/Catherium/internal/notify"
 	"github.com/ArgonHC/Catherium/internal/selfupdate"
 	"github.com/ArgonHC/Catherium/internal/sshx"
+	"github.com/ArgonHC/Catherium/internal/syslog"
 	"github.com/ArgonHC/Catherium/internal/testutil"
 	"github.com/ArgonHC/Catherium/internal/tlscert"
 )
@@ -154,6 +159,7 @@ func TestPagesRender(t *testing.T) {
 		"/": "pve-01", "/systems/new": "Add system", "/systems/" + sys.ID: "Debian 13", "/systems/" + sys.ID + "/edit": "Remove system",
 		"/systems/" + sys.ID + "/setup": "useradd", "/users": "admin", "/settings": "self-signed", "/account": "Active sessions",
 		"/audit": "system.create", "/systems/doesnotexist": "does not exist",
+		"/syslog": "Sending logs to Catherium", "/syslog?q=%3Cscript%3E&sev=3": "match the filter",
 	} {
 		resp, body := cl.do("GET", path, nil)
 		if !strings.Contains(body, want) {
@@ -249,5 +255,114 @@ func TestNotificationPages(t *testing.T) {
 	cl.do("POST", "/notifications/targets/"+ts[0].ID+"/delete", url.Values{})
 	if ts, _ := c.Targets(); len(ts) != 0 {
 		t.Fatal("target not deleted")
+	}
+}
+
+func TestSyslogPages(t *testing.T) {
+	cl, c, _ := setup(t)
+	login(t, cl, c)
+	c.SaveSyslog([]syslog.Message{{Received: time.Now(), Source: "192.0.2.1", Severity: 3, Facility: 4, App: "sshd", Msg: "<script>alert(1)</script> failed"}})
+	_, body := cl.do("GET", "/syslog", nil)
+	if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt; failed") || strings.Contains(body, "<script>alert") {
+		t.Fatal("syslog page does not escape messages")
+	}
+	resp, body := cl.do("GET", "/syslog/rows?sev=7&after=0", nil)
+	if resp.Header.Get("X-Newest") == "" || !strings.Contains(body, "&lt;script&gt;") {
+		t.Fatalf("rows fragment: %q", body)
+	}
+	resp, body = cl.do("GET", "/syslog/rows?sev=7&after="+resp.Header.Get("X-Newest"), nil)
+	if strings.TrimSpace(body) != "" {
+		t.Fatalf("no new rows expected: %q", body)
+	}
+}
+
+func TestTerminal(t *testing.T) {
+	cl, c, s := setup(t)
+	login(t, cl, c)
+	srv := testutil.NewSSHServer(t)
+	srv.Authorize(c.SSHPublicKey())
+	host, portS, _ := net.SplitHostPort(srv.Addr)
+	port, _ := strconv.Atoi(portS)
+	sys, err := c.CreateSystem(core.SystemActor, core.SystemInput{Name: "box", Address: host, Port: port, Username: "catherium",
+		AuthMethod: core.AuthCatheriumKey, Enabled: true, SSHEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	key, err := s.Pool.FetchHostKey(ctx, sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetPendingHostKey(core.SystemActor, sys.ID, key)
+	sys, _ = c.System(sys.ID)
+	c.TrustHostKey(core.SystemActor, sys.ID, sys.PendingKeyFingerprint())
+
+	if _, body := cl.do("GET", "/systems/"+sys.ID+"/terminal", nil); !strings.Contains(body, "Open terminal") {
+		t.Fatal("terminal form")
+	}
+	resp, body := cl.do("POST", "/systems/"+sys.ID+"/terminal", url.Values{"mode": {"stored"}})
+	if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "style-src 'self' 'unsafe-inline'") {
+		t.Fatal("terminal page CSP")
+	}
+	m := regexp.MustCompile(`data-ticket="([^"]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no ticket: %s", body)
+	}
+	wsURL := "wss" + strings.TrimPrefix(cl.base, "https") + "/systems/" + sys.ID + "/terminal/ws?t=" + url.QueryEscape(m[1])
+	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPClient: cl.hc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Write(dctx, websocket.MessageText, []byte(`{"cols":120,"rows":40}`))
+	conn.Write(dctx, websocket.MessageBinary, []byte("echo hello-$((40+2))\nexit\n"))
+	var out strings.Builder
+	for !strings.Contains(out.String(), "hello-42") {
+		_, data, err := conn.Read(dctx)
+		if err != nil {
+			t.Fatalf("read: %v (got %q)", err, out.String())
+		}
+		out.Write(data)
+	}
+	conn.CloseNow()
+	// The ticket is single use.
+	if _, _, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPClient: cl.hc}); err == nil {
+		t.Fatal("ticket reused")
+	}
+	// A cross-site page cannot open the socket even with a ticket.
+	_, body = cl.do("POST", "/systems/"+sys.ID+"/terminal", url.Values{"mode": {"stored"}})
+	m = regexp.MustCompile(`data-ticket="([^"]+)"`).FindStringSubmatch(body)
+	h := http.Header{"Origin": {"https://evil.example"}}
+	if _, _, err := websocket.Dial(dctx, "wss"+strings.TrimPrefix(cl.base, "https")+"/systems/"+sys.ID+"/terminal/ws?t="+url.QueryEscape(m[1]),
+		&websocket.DialOptions{HTTPClient: cl.hc, HTTPHeader: h}); err == nil {
+		t.Fatal("cross-origin WebSocket accepted")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if l, _ := c.AuditList("terminal.close", 5, 0); len(l) > 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("terminal.close not audited")
+}
+
+func TestTools(t *testing.T) {
+	cl, c, _ := setup(t)
+	login(t, cl, c)
+	if _, body := cl.do("GET", "/tools", nil); !strings.Contains(body, "Network tools") {
+		t.Fatal("tools page")
+	}
+	_, body := cl.do("POST", "/tools", url.Values{"tool": {"dns"}, "from": {"catherium"}, "target": {"localhost"}})
+	if !strings.Contains(body, "tool-output") {
+		t.Fatalf("dns run: %s", body)
+	}
+	resp, body := cl.do("POST", "/tools", url.Values{"tool": {"ping"}, "from": {"catherium"}, "target": {"localhost"}})
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "managed system") {
+		t.Fatal("ping from Catherium accepted")
+	}
+	if l, _ := c.AuditList("tool.run", 5, 0); len(l) != 1 {
+		t.Fatalf("audit: %d", len(l))
 	}
 }

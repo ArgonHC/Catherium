@@ -31,15 +31,30 @@ It runs as a single Go binary with a hardened systemd unit on Debian,
 Ubuntu, Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, CentOS Stream,
 openSUSE Leap and SLES — no Docker, no database server, no runtime.
 
-> **Status:** 0.2 (monitoring). Login, TLS, the system inventory,
-> long-term graphs, SNMP and alerting with notifications work; syslog, the
-> web terminal, jobs and updates follow in the next releases (see the
-> [roadmap](#roadmap)). Not independently
+> **Status:** 0.3. Login, TLS, the system inventory, long-term graphs,
+> SNMP, alerts with notifications, a syslog server, a web SSH terminal and
+> network tools work; jobs, updates and file transfers follow in the next
+> releases (see the [roadmap](#roadmap)). Not independently
 > audited yet. Read [SECURITY.md](SECURITY.md) before relying on it.
 
 ## Features
 
-**New in 0.2: monitoring and alerts**
+**New in 0.3: logs, terminal, network tools**
+- **Syslog server** on 514/udp and 514/tcp (optional TLS on 6514, RFC 5425)
+  for RFC 5424 and BSD syslog. Only managed systems and configured networks
+  may send; rate limited per sender. Search by system, severity and text,
+  live view, the latest messages on each system page, an alert for
+  critical messages, copy-and-paste setup for rsyslog, QNAP and OpenWrt.
+- **Web SSH terminal** (xterm.js) with Catherium's stored credentials or a
+  one-time password for another user. Opening needs a fresh password and
+  TOTP confirmation; sessions end after 15 minutes idle, 8 hours or
+  sign-out, and are recorded in the audit log.
+- **Network tools**: ping, traceroute, DNS and TCP port checks run on any
+  managed system; DNS, port and TLS certificate checks run on Catherium.
+- Proxmox LXC containers are polled reliably (blocking commands in
+  containers are time-limited).
+
+**0.2: monitoring and alerts**
 - **Long-term history**: raw samples for 48 hours, 5-minute averages and
   maxima for 30 days, hourly values for 400 days (all configurable).
   Graphs for 1 hour to 1 year with a crosshair tooltip.
@@ -131,8 +146,8 @@ system. Details: [docs/INSTALL.md](docs/INSTALL.md).
 | Version | Content |
 |---|---|
 | 0.1 | Foundation: login with TOTP, systems over SSH, dashboard, detail view, TLS, audit, installer |
-| **0.2** | Monitoring: longer metric history, per-NIC/VLAN graphs, disk IO, SNMP (QNAP TS-932PX first), alerts, notification center (e-mail, webhooks, ntfy, Gotify) with rules |
-| 0.3 | Syslog server, web SSH terminal, debugging tools (ping, traceroute, DNS) |
+| 0.2 | Monitoring: longer metric history, per-NIC/VLAN graphs, disk IO, SNMP (QNAP TS-932PX first), alerts, notification center (e-mail, webhooks, ntfy, Gotify) with rules |
+| **0.3** | Syslog server, web SSH terminal, debugging tools (ping, traceroute, DNS, port, TLS) |
 | 0.4 | Update manager (apt, dnf, zypper, apk) with a narrow sudoers allowlist, job manager (one-off and scheduled), file transfer between systems (relay or direct rsync) |
 | 0.5 | File browser, passkeys (WebAuthn), REST API, backups, ACME client |
 | 1.0 | External security review |

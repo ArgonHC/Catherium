@@ -28,6 +28,8 @@ no external services.
 | `internal/snmp` | SNMP v2c/v3 client (gosnmp): standard MIBs and the QNAP NAS-MIB |
 | `internal/monitor` | alert evaluation against thresholds, dispatch to rules and targets with retries |
 | `internal/notify` | delivery: SMTP (STARTTLS/TLS), webhooks (JSON/Slack/Discord, HMAC), ntfy, Gotify |
+| `internal/syslog` | syslog receiver: UDP/TCP/TLS listeners, RFC 5424/3164 parser, rate limit, batched writes |
+| `internal/diag` | network tools: validated ping/traceroute/DNS/port scripts for systems, DNS/port/TLS checks on Catherium |
 | `internal/onboard` | the copy-and-paste setup and removal commands |
 | `internal/tlscert` | bootstrap certificate, import and validation, hot reload |
 | `internal/selfupdate` | GitHub release check |
@@ -101,6 +103,27 @@ once per change. Deliveries run in the background with two retries (after
 30 s and 2 min) and are logged in `notify_log`. Rules can repeat a message
 for alerts that are still firing; acknowledged alerts are not repeated.
 
+## Syslog
+
+Listeners hand raw messages to a parser; the sender's address is matched
+against a map of system addresses (configured IPs, resolved host names and
+the inventory's interface addresses, rebuilt every minute and on unknown
+senders at most every 15 s). Unknown senders are dropped unless allowed.
+A token bucket per sender (200/s, burst 1000) and a bounded queue protect
+the database; a writer stores up to 500 messages per transaction every
+500 ms. Messages are pruned hourly after `retain`.
+
+## Web terminal
+
+`POST /systems/{id}/terminal` (CSRF token, step-up authentication) issues a
+single-use ticket bound to the web session and the system, valid for one
+minute. The page opens `wss://…/terminal/ws?t=<ticket>`; the handler checks
+the session, the ticket and the Origin, then opens a separate SSH
+connection (not the polling pool) with a pty and a shell. Binary frames
+carry terminal data, text frames carry window sizes. A watchdog closes the
+terminal after 15 minutes without input, after 8 hours, or when the web
+session ends.
+
 ## Web security
 
 - Server-rendered pages, no third-party JavaScript, CSP
@@ -127,5 +150,6 @@ for alerts that are still firing; acknowledged alerts are not repeated.
 | `notify_targets` | name, kind, configuration encrypted with the app key, last result |
 | `notify_rules` | events, scope, minimum severity, targets, resolve and repeat options |
 | `alerts` | open and resolved alerts (one open alert per system, event and key) |
+| `syslog` | received messages (sender, system, facility, severity, program, text) |
 | `notify_log` | delivery attempts (kept 90 days, like resolved alerts) |
 | `audit` | actor, action, target, result, HMAC chain |

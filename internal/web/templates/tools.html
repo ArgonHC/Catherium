@@ -1,0 +1,27 @@
+{{define "content"}}
+<div class="page-head"><h1>Network tools</h1></div>
+{{$d := .Data}}
+<form method="post" action="/tools" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="form-grid">
+    <label class="field">Tool
+      <select name="tool">{{range .Data.Tools}}<option value="{{.Name}}" {{if eq .Name $d.Req.Tool}}selected{{end}}>{{.Title}}</option>{{end}}</select></label>
+    <label class="field">Run on
+      <select name="from">
+        <option value="catherium" {{if or (eq $d.From "") (eq $d.From "catherium")}}selected{{end}}>Catherium (DNS, TCP port, TLS)</option>
+        {{range .Data.Systems}}<option value="{{.ID}}" {{if eq .ID $d.From}}selected{{end}}>{{.Name}} (over SSH)</option>{{end}}
+      </select></label>
+    <label class="field">Target (host name or IP address)<input name="target" value="{{.Data.Req.Target}}" required maxlength="253" placeholder="192.168.1.1 or nas.lab" autofocus></label>
+    <label class="field" data-show="tool=port tls">Port<input type="number" name="port" min="1" max="65535" value="{{if .Data.Req.Port}}{{.Data.Req.Port}}{{else}}443{{end}}"></label>
+  </div>
+  <p class="muted small">Ping and traceroute run on a managed system (Catherium's service has no permission for ICMP). DNS and port checks run on either side, which helps to tell a problem of the system from a problem of the network. The TLS check shows the certificate chain and its expiry. Every run is recorded in the audit log.</p>
+  <button class="btn primary">Run</button>
+</form>
+{{if .Data.Ran}}
+<section class="card">
+  <h2>{{.Data.Req.Tool}} {{.Data.Req.Target}}</h2>
+  {{with .Data.Error}}<div class="flash bad">{{.}}</div>{{end}}
+  {{with .Data.Output}}<pre class="tool-output">{{.}}</pre>{{end}}
+</section>
+{{end}}
+{{end}}

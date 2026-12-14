@@ -187,16 +187,56 @@ func (p *Pool) client(ctx context.Context, s core.System) (*ssh.Client, error) {
 }
 
 func (p *Pool) dial(ctx context.Context, s core.System) (*ssh.Client, error) {
-	trusted, _, _, _, err := ssh.ParseAuthorizedKey([]byte(s.HostKey))
-	if err != nil {
-		return nil, fmt.Errorf("stored host key is invalid: %w", err)
-	}
 	creds, err := p.Core.SystemCredentials(s)
 	if err != nil {
 		return nil, err
 	}
+	return p.dialAs(ctx, s, s.Username, authMethods(creds))
+}
+
+func authMethods(creds core.Credentials) []ssh.AuthMethod {
+	if creds.Signer != nil {
+		return []ssh.AuthMethod{ssh.PublicKeys(creds.Signer)}
+	}
+	pw := creds.Password
+	return []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(func(_, _ string, qs []string, _ []bool) ([]string, error) {
+		ans := make([]string, len(qs))
+		for i := range qs {
+			ans[i] = pw
+		}
+		return ans, nil
+	})}
+}
+
+// Dial opens a separate connection (not pooled), for interactive sessions.
+// With an empty password it logs in with the system's stored credentials
+// (user may then only be the system's user); otherwise as user with the
+// password, which is not stored. The host key must be trusted either way.
+func (p *Pool) Dial(ctx context.Context, s core.System, user, password string) (*ssh.Client, error) {
+	switch s.HostKeyStatus {
+	case core.HostKeyTrusted:
+	case core.HostKeyChanged:
+		return nil, ErrHostKeyChanged
+	default:
+		return nil, ErrHostKeyNotTrusted
+	}
+	if password == "" {
+		if user != s.Username {
+			return nil, errors.New("only the system's own user can log in with the stored credentials; enter a password for another user")
+		}
+		return p.dial(ctx, s)
+	}
+	return p.dialAs(ctx, s, user, authMethods(core.Credentials{Password: password}))
+}
+
+func (p *Pool) dialAs(ctx context.Context, s core.System, user string, auth []ssh.AuthMethod) (*ssh.Client, error) {
+	trusted, _, _, _, err := ssh.ParseAuthorizedKey([]byte(s.HostKey))
+	if err != nil {
+		return nil, fmt.Errorf("stored host key is invalid: %w", err)
+	}
 	cfg := &ssh.ClientConfig{
-		User:              s.Username,
+		User:              user,
+		Auth:              auth,
 		Timeout:           p.ConnectTimeout,
 		ClientVersion:     "SSH-2.0-Catherium_" + strings.TrimPrefix(buildinfo.Version, "v"),
 		HostKeyAlgorithms: algorithmsFor(trusted.Type()),
@@ -209,18 +249,6 @@ func (p *Pool) dial(ctx context.Context, s core.System) (*ssh.Client, error) {
 			}
 			return ErrHostKeyChanged
 		},
-	}
-	if creds.Signer != nil {
-		cfg.Auth = []ssh.AuthMethod{ssh.PublicKeys(creds.Signer)}
-	} else {
-		pw := creds.Password
-		cfg.Auth = []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(func(_, _ string, qs []string, _ []bool) ([]string, error) {
-			ans := make([]string, len(qs))
-			for i := range qs {
-				ans[i] = pw
-			}
-			return ans, nil
-		})}
 	}
 	return dialContext(ctx, s, cfg)
 }

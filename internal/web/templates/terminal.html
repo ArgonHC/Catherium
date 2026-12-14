@@ -1,0 +1,28 @@
+{{define "content"}}
+{{$s := .Data.Sys}}
+<div class="page-head">
+  <div><h1>Terminal: {{$s.Name}}</h1><span class="muted">{{.Data.User}}@{{$s.Address}}{{if ne $s.Port 22}}:{{$s.Port}}{{end}}</span></div>
+  <div class="btn-row">{{if .Data.Ticket}}<span id="terminal-status" class="badge neutral">connecting …</span>{{end}}<a class="btn" href="/systems/{{$s.ID}}">Back</a></div>
+</div>
+{{if .Data.Ticket}}
+<link rel="stylesheet" href="/static/xterm/xterm.css">
+<div class="terminal-box"><div id="terminal" data-ws="/systems/{{$s.ID}}/terminal/ws" data-ticket="{{.Data.Ticket}}"></div></div>
+<p class="muted small">The session ends after 15 minutes without input, after 8 hours, or when you sign out. Opening and closing are recorded in the audit log; what you type is not stored.</p>
+<form method="post" action="/systems/{{$s.ID}}/terminal" id="terminal-again" hidden><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="mode" value="stored"><input type="hidden" name="user" value="{{.Data.User}}"><button class="btn">Connect again{{if ne .Data.User $s.Username}} (as {{$s.Username}}){{end}}</button></form>
+<script src="/static/xterm/xterm.js"></script>
+<script src="/static/xterm/addon-fit.js"></script>
+<script src="/static/terminal.js"></script>
+{{else}}
+<form method="post" action="/systems/{{$s.ID}}/terminal" class="card narrow" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label class="check"><input type="radio" name="mode" value="stored" checked> As <strong>{{$s.Username}}</strong> with the stored credentials{{if eq $s.AuthMethod "catherium-key"}} (Catherium's key){{end}}</label>
+  <label class="check"><input type="radio" name="mode" value="password"> As another user with a password</label>
+  <div data-show="mode=password">
+    <label class="field">User<input name="user" maxlength="64" autocomplete="off" placeholder="admin"></label>
+    <label class="field">Password <span class="muted small">(used once, never stored)</span><input type="password" name="password" maxlength="1024" autocomplete="off"></label>
+  </div>
+  <p class="muted small">{{if eq $s.AuthMethod "catherium-key"}}The <code>{{$s.Username}}</code> user has no administrator rights; use <code>su</code> or log in as another user for administration. {{end}}Opening a terminal asks for your password and code again if you have not confirmed them in the last 5 minutes.</p>
+  <button class="btn primary">Open terminal</button>
+</form>
+{{end}}
+{{end}}

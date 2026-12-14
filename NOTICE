@@ -20,3 +20,13 @@ Third-party components compiled into the binary:
   github.com/mattn/go-isatty, github.com/ncruces/go-strftime,
   github.com/remyoudompheng/bigfft (dependencies of modernc.org/sqlite)
   MIT / BSD-style licenses, see their repositories
+- github.com/gosnmp/gosnmp
+  BSD 2-Clause License, Copyright The GoSNMP Authors
+- github.com/coder/websocket
+  ISC License, Copyright Anmol Sethi / Coder Technologies
+
+Third-party files embedded in the web UI:
+
+- xterm.js 6.0.0 and @xterm/addon-fit 0.11.0 (internal/web/static/xterm/)
+  MIT License, Copyright The xterm.js authors, SourceLair Private Company,
+  Christopher Jeffrey (see internal/web/static/xterm/LICENSE)

@@ -338,3 +338,21 @@ func (s *Server) recentAuth(w http.ResponseWriter, r *http.Request) bool {
 func isLocalPath(p string) bool {
 	return strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.HasPrefix(p, `/\`)
 }
+
+// alive reports whether s is still a valid session; activity extends it.
+func (st *sessionStore) alive(s *session, activity bool) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.m[s.key] != s {
+		return false
+	}
+	now := time.Now()
+	if now.Sub(s.LastSeen) > st.idle || now.Sub(s.Created) > st.max {
+		delete(st.m, s.key)
+		return false
+	}
+	if activity {
+		s.LastSeen = now
+	}
+	return true
+}

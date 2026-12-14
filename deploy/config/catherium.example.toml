@@ -38,6 +38,21 @@ history_5m       = "720h"  # 5-minute averages (30 days)
 history_1h       = "9600h" # hourly averages (400 days)
 snmp_timeout     = "5s"    # per SNMP request (3 retries)
 
+[syslog]
+# Built-in syslog receiver. Ports below 1024 need CAP_NET_BIND_SERVICE,
+# which the systemd unit grants. Only managed systems (their configured
+# address and the addresses from their inventory) and the senders in
+# "allow" may send; everything else is dropped.
+enabled        = true
+udp            = ":514"    # RFC 3164/5424 over UDP, "" = off
+tcp            = ":514"    # plain TCP (newline or octet-counted framing)
+tls            = ""        # e.g. ":6514": RFC 5425 with Catherium's certificate
+retain         = "720h"    # keep messages 30 days
+allow          = []        # extra senders, e.g. ["192.168.1.0/24"]
+accept_unknown = false     # true accepts every sender (not recommended)
+rate           = 200       # messages per second and sender (bursts up to 1000)
+max_size       = 8192      # bytes per message, longer ones are cut
+
 [updates]
 # Shows a note in the web UI when a newer Catherium release exists on
 # GitHub. Only the public release list is requested; nothing is sent.

@@ -217,6 +217,7 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	sdNotify("READY=1")
 
 	go coll.Run(ctx)
+	ws.Syslog = startSyslog(ctx, c, cfg.Syslog, tlsMgr.TLSConfig, log)
 	monDone := make(chan struct{})
 	go func() { mon.Run(ctx); close(monDone) }()
 	go maintenance(ctx, ws, upd, log)
