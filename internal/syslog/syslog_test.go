@@ -82,6 +82,11 @@ func TestServer(t *testing.T) {
 
 	u, _ := net.Dial("udp", udpAddr)
 	u.Write([]byte("<11>1 - h app - - - via udp"))
+	// UDP and TCP share the sender's rate limit: let the UDP message pass
+	// before the TCP flood uses up the burst.
+	for wait := time.Now().Add(5 * time.Second); srv.Accepted.Load() == 0 && time.Now().Before(wait); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	c, _ := net.Dial("tcp", tcpAddr)
 	msg := "<11>1 - h app - - - octet counted\nwith newline"
 	fmt.Fprintf(c, "%d %s", len(msg), msg)

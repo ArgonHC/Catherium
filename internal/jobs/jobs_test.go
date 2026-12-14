@@ -191,11 +191,15 @@ func TestDirectScripts(t *testing.T) {
 	if string(b) != "restrict,pty ssh-ed25519 KEEP catherium\n" {
 		t.Errorf("after revoke: %q", b)
 	}
+	p.DestPath = filepath.Join(home, "backup")
 	if out, err := runSh(home, AuthorizeScript(p)); err != nil {
 		t.Fatal(err, out)
 	}
 	if b, _ := os.ReadFile(f); !strings.Contains(string(b), p.Tag) || !strings.Contains(string(b), "KEEP") {
 		t.Errorf("after authorize: %q", b)
+	}
+	if st, err := os.Stat(p.DestPath); err != nil || !st.IsDir() {
+		t.Errorf("destination directory not created: %v", err)
 	}
 }
 
