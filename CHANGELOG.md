@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0 minor versions may
 change behaviour.
 
-## v0.2.0 — unreleased
+## v0.2.0 — 2026-12-14
 
 Monitoring, SNMP and alerts.
 
