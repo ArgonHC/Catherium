@@ -1,0 +1,41 @@
+{{define "content"}}
+<div class="page-head"><h1>Jobs &amp; transfers</h1>
+  <div class="btn-row">
+    <a class="btn primary" href="/jobs/new?kind=command">+ Command</a>
+    <a class="btn" href="/jobs/new?kind=transfer">+ File transfer</a>
+    <a class="btn" href="/jobs/new?kind=update">+ Update job</a>
+    <a class="btn" href="/jobs/new?kind=reboot">+ Reboot job</a>
+  </div>
+</div>
+{{$names := .Data.Names}}
+<section class="card flush">
+  <div class="section-head"><h2>Saved jobs</h2></div>
+  {{if .Data.Jobs}}
+  <table class="data">
+    <thead><tr><th>Name</th><th>Runs on</th><th>Schedule</th><th>Last run</th><th class="right"></th></tr></thead>
+    <tbody>
+    {{range .Data.Jobs}}
+    <tr>
+      <td><a href="/jobs/{{.ID}}"><strong>{{.Name}}</strong></a>{{if not .Enabled}} <span class="badge">disabled</span>{{end}}<div class="muted small">{{kindTitle .Kind}}</div></td>
+      <td class="small">{{if eq .Kind "transfer"}}{{index $names .Spec.Source}}:{{.Spec.SourcePath}} → {{index $names .Spec.Dest}}:{{.Spec.DestPath}}
+        {{else}}{{if .Targets.All}}all systems{{end}}{{range $i, $id := .Targets.Systems}}{{if $i}}, {{end}}{{index $names $id}}{{end}}{{range .Targets.Tags}} <span class="badge">#{{.}}</span>{{end}}{{end}}</td>
+      <td class="small">{{if .Schedule}}<span class="mono">{{.Schedule}}</span>{{if and .Enabled (not .NextRun.IsZero)}}<div class="muted">next {{datetime .NextRun}}</div>{{end}}{{else}}<span class="muted">on demand</span>{{end}}</td>
+      <td class="small">{{if .LastRunID}}<a href="/jobs/runs/{{.LastRunID}}"><span class="badge {{runClass .LastStatus}}">{{.LastStatus}}</span></a> <span class="muted">{{ago .LastStarted}}</span>{{else}}<span class="muted">never</span>{{end}}</td>
+      <td class="right"><form method="post" action="/jobs/{{.ID}}/run" data-confirm="Run {{.Name}} now?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small">Run now</button></form></td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted empty">No saved jobs yet. A job runs a command, installs updates, reboots or copies files, on demand or on a schedule.</p>{{end}}
+</section>
+
+<section class="card flush">
+  <div class="section-head"><h2>Recent runs</h2></div>
+  {{if .Data.Runs}}
+  <table class="data">
+    <thead><tr><th>Run</th><th>Job</th><th>Result</th><th>Started</th><th>By</th></tr></thead>
+    <tbody>{{template "runrows" .Data.Runs}}</tbody>
+  </table>
+  {{else}}<p class="muted empty">Nothing has run yet.</p>{{end}}
+</section>
+{{end}}

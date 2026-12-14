@@ -105,6 +105,10 @@ func (m *Monitor) Evaluate(ctx context.Context) {
 	if err != nil {
 		m.Log.Error("monitor: reading syslog", "err", err)
 	}
+	updates, uerr := m.Core.UpdateStatuses()
+	if uerr != nil {
+		m.Log.Error("monitor: reading update status", "err", uerr)
+	}
 	var changes []core.AlertChange
 	byID := map[string]*core.System{}
 	for i := range systems {
@@ -129,6 +133,10 @@ func (m *Monitor) Evaluate(ctx context.Context) {
 					fmt.Sprintf("%d critical syslog message(s) in the last 15 minutes", n), detail))
 			}
 		}
+		if u, ok := updates[s.ID]; ok && uerr == nil {
+			ev, cs := updateConditions(u)
+			evaluated, conds = append(evaluated, ev...), append(conds, cs...)
+		}
 		ch, err := m.Core.SyncAlerts(s.ID, evaluated, conds, now)
 		if err != nil {
 			m.Log.Error("monitor: saving alerts", "system", s.Name, "err", err)
@@ -137,12 +145,58 @@ func (m *Monitor) Evaluate(ctx context.Context) {
 		changes = append(changes, ch...)
 	}
 	evaluated, conds := m.checkCatherium(systems, th, now)
+	if ev, cs := m.jobConditions(); ev != nil {
+		evaluated, conds = append(evaluated, ev...), append(conds, cs...)
+	}
 	if ch, err := m.Core.SyncAlerts("", evaluated, conds, now); err != nil {
 		m.Log.Error("monitor: saving alerts", "err", err)
 	} else {
 		changes = append(changes, ch...)
 	}
 	m.dispatch(ctx, changes, byID, now)
+}
+
+// updateConditions turns the last update check into conditions. A failed
+// check keeps the alerts as they are, unless update management is missing.
+func updateConditions(u core.UpdateStatus) ([]string, []core.Condition) {
+	if u.Error != "" && !u.NotEnabled() && !u.Unsupported() {
+		return nil, nil
+	}
+	evaluated := []string{"updates.security", "updates.available", "updates.reboot"}
+	var conds []core.Condition
+	if u.Security > 0 {
+		conds = append(conds, cond("updates.security", "", core.SevWarning, fmt.Sprintf("%d security update(s) available", u.Security),
+			fmt.Sprintf("%d update(s) in total. Install them on the Updates page.", u.Total)))
+	}
+	if n := u.Total - u.Security; n > 0 {
+		conds = append(conds, cond("updates.available", "", core.SevInfo, fmt.Sprintf("%d package update(s) available", n), ""))
+	}
+	if u.Reboot {
+		conds = append(conds, cond("updates.reboot", "", core.SevWarning, "A reboot is required to finish updates", "Updated packages (for example the kernel) take effect after a reboot."))
+	}
+	return evaluated, conds
+}
+
+// jobConditions reports saved jobs whose last run did not succeed.
+func (m *Monitor) jobConditions() ([]string, []core.Condition) {
+	jobs, err := m.Core.Jobs()
+	if err != nil {
+		m.Log.Error("monitor: reading jobs", "err", err)
+		return nil, nil
+	}
+	var conds []core.Condition
+	for _, j := range jobs {
+		if !j.Enabled {
+			continue
+		}
+		switch j.LastStatus {
+		case core.RunFailed, core.RunPartial, core.RunInterrupted:
+			what := map[string]string{core.RunFailed: "failed", core.RunPartial: "failed on some systems", core.RunInterrupted: "was interrupted"}[j.LastStatus]
+			conds = append(conds, cond("job.failed", j.ID, core.SevWarning, fmt.Sprintf("Job %q %s", j.Name, what),
+				fmt.Sprintf("Run #%d started %s. Details: %s/jobs/runs/%d", j.LastRunID, j.LastStarted.Format("2006-01-02 15:04"), m.BaseURL, j.LastRunID)))
+		}
+	}
+	return []string{"job.failed"}, conds
 }
 
 func cond(event, key, sev, summary, detail string) core.Condition {

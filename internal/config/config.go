@@ -23,7 +23,16 @@ type Config struct {
 	Collect Collect `toml:"collect"`
 	Syslog  Syslog  `toml:"syslog"`
 	Updates Updates `toml:"updates"`
+	Jobs    Jobs    `toml:"jobs"`
 	Log     Log     `toml:"log"`
+}
+
+// Jobs controls jobs, package update checks and transfers.
+type Jobs struct {
+	Workers     int      `toml:"workers"`      // systems worked on in parallel per run
+	UpdateCheck Duration `toml:"update_check"` // how often systems are checked for package updates, "0s" = never
+	Retain      Duration `toml:"retain"`       // run history
+	MaxOutput   int      `toml:"max_output"`   // bytes of output kept per system and run
 }
 
 // Syslog controls the built-in syslog receiver.
@@ -108,6 +117,7 @@ func Default() *Config {
 			History5m: Duration{30 * 24 * time.Hour}, History1h: Duration{400 * 24 * time.Hour}, SNMPTimeout: Duration{5 * time.Second}},
 		Syslog:  Syslog{Enabled: true, UDP: ":514", TCP: ":514", Retain: Duration{30 * 24 * time.Hour}, Rate: 200, MaxSize: 8192},
 		Updates: Updates{Check: true, Repo: "ArgonHC/Catherium"},
+		Jobs:    Jobs{Workers: 4, UpdateCheck: Duration{6 * time.Hour}, Retain: Duration{90 * 24 * time.Hour}, MaxOutput: 256 << 10},
 		Log:     Log{Level: "info"},
 	}
 }
@@ -194,6 +204,18 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("syslog.allow: %q is neither an IP address nor a CIDR", p))
 			}
 		}
+	}
+	if c.Jobs.Workers < 1 || c.Jobs.Workers > 64 {
+		errs = append(errs, errors.New("jobs.workers must be between 1 and 64"))
+	}
+	if d := c.Jobs.UpdateCheck.Duration; d != 0 && d < 15*time.Minute {
+		errs = append(errs, errors.New("jobs.update_check must be at least 15m (or 0s to switch the checks off)"))
+	}
+	if c.Jobs.Retain.Duration < 24*time.Hour {
+		errs = append(errs, errors.New("jobs.retain must be at least 24h"))
+	}
+	if c.Jobs.MaxOutput < 4096 || c.Jobs.MaxOutput > 16<<20 {
+		errs = append(errs, errors.New("jobs.max_output must be between 4096 and 16777216 bytes"))
 	}
 	if c.Syslog.Retain.Duration < time.Hour {
 		errs = append(errs, errors.New("syslog.retain must be at least 1h"))

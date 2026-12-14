@@ -1,0 +1,44 @@
+{{define "content"}}
+<div class="page-head"><h1>Updates</h1>
+  <div class="btn-row">
+    <form method="post" action="/updates/check"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="system" value="all"><button class="btn">Check all now</button></form>
+    <form method="post" action="/updates/install" data-confirm="Install all available SECURITY updates on every system that has some?"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="system" value="all"><input type="hidden" name="security" value="on"><button class="btn" {{if not .Data.Security}}disabled{{end}}>Install security updates everywhere</button></form>
+    <form method="post" action="/updates/install" data-confirm="Install ALL available updates on every system that has some?"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="system" value="all"><button class="btn primary" {{if not .Data.Total}}disabled{{end}}>Install all updates everywhere</button></form>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat {{if .Data.Security}}bad{{end}}"><span class="num">{{.Data.Security}}</span><span class="muted">security updates</span></div>
+  <div class="stat {{if .Data.Total}}warn{{end}}"><span class="num">{{.Data.Total}}</span><span class="muted">updates in total</span></div>
+  <div class="stat {{if .Data.Reboot}}warn{{end}}"><span class="num">{{.Data.Reboot}}</span><span class="muted">systems need a reboot</span></div>
+  <div class="stat {{if .Data.NotEnabled}}neutral{{end}}"><span class="num">{{.Data.NotEnabled}}</span><span class="muted">without update management</span></div>
+</div>
+
+<section class="card flush">
+  {{if .Data.Rows}}
+  <table class="data">
+    <thead><tr><th>System</th><th>Status</th><th>Package manager</th><th>Last check</th><th class="right">Actions</th></tr></thead>
+    <tbody>
+    {{range .Data.Rows}}
+    <tr>
+      <td><a href="/updates/{{.Sys.ID}}"><strong>{{.Sys.Name}}</strong></a>{{if not .Ready}}<div class="muted small">{{if not .Sys.Enabled}}disabled{{else}}host key not confirmed{{end}}</div>{{end}}</td>
+      <td>{{template "updstatus" .}}</td>
+      <td class="small">{{with .St.Manager}}{{.}}{{else}}—{{end}}</td>
+      <td class="small">{{if .Checked}}{{ago .St.Checked}}{{else}}—{{end}}</td>
+      <td class="right"><div class="btn-row end">
+        <form method="post" action="/updates/check"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="system" value="{{.Sys.ID}}"><button class="btn small" {{if not .Ready}}disabled{{end}}>Check</button></form>
+        {{if gt .St.Total 0}}<form method="post" action="/updates/install" data-confirm="Install {{.St.Total}} update(s) on {{.Sys.Name}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="system" value="{{.Sys.ID}}"><button class="btn small primary" {{if not .Ready}}disabled{{end}}>Install</button></form>{{end}}
+      </div></td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted empty">No system with SSH yet. <a href="/systems/new">Add a system</a></p>{{end}}
+</section>
+<p class="muted small">{{if .Data.Interval}}Catherium checks every system every {{.Data.Interval}} (setting <code>jobs.update_check</code>).{{else}}Automatic checks are switched off (<code>jobs.update_check = "0s"</code>).{{end}} Checks refresh the package lists; installing runs <code>apt-get upgrade</code>, <code>dnf upgrade</code>, <code>zypper update</code> or <code>apk upgrade</code> non-interactively and keeps changed configuration files. Every installation is a job run with its full output under <a href="/jobs">Jobs</a>. To install updates on a schedule, create a job of the type "Install package updates".</p>
+
+<details class="card" {{if .Data.NotEnabled}}open{{end}} id="enable">
+  <summary><strong>Enable update management on a system</strong></summary>
+  {{template "enable" .Data.Enable}}
+</details>
+{{end}}

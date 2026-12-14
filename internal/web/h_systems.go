@@ -321,8 +321,9 @@ func (s *Server) systemDetail(w http.ResponseWriter, r *http.Request) {
 	groups := s.systemCharts(sys, rng.D)
 	alerts, _ := s.Core.OpenAlerts(sys.ID)
 	logs, _ := s.Core.Logs(core.LogFilter{SystemID: sys.ID, Severity: 7, Limit: 15})
+	upd, updChecked, _ := s.Core.UpdateStatusOf(sys.ID)
 	s.render(w, r, "system", sys.Name, "systems", map[string]any{
-		"Alerts": alerts, "Logs": logs,
+		"Alerts": alerts, "Logs": logs, "Upd": upd, "UpdChecked": updChecked,
 		"Sys": sys, "Last": last, "Has": has, "Status": st, "Label": label,
 		"Ranges": graphRanges, "Range": rng.Key, "Groups": groups,
 	})

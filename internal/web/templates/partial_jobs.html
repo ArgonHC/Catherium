@@ -1,0 +1,12 @@
+{{define "runrows"}}
+{{range .}}
+<tr>
+  <td><a href="/jobs/runs/{{.ID}}">#{{.ID}}</a></td>
+  <td>{{if .JobID}}<a href="/jobs/{{.JobID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}<div class="muted small">{{kindTitle .Kind}}</div></td>
+  <td><span class="badge {{runClass .Status}}">{{.Status}}</span>
+    <div class="muted small">{{with index .Counts "ok"}}{{.}} ok {{end}}{{with index .Counts "failed"}}· {{.}} failed {{end}}{{with index .Counts "skipped"}}· {{.}} skipped{{end}}</div></td>
+  <td class="small">{{datetime .Started}}<div class="muted">{{dur .Duration}}</div></td>
+  <td class="small muted">{{if eq .Trigger "schedule"}}schedule{{else}}{{.Actor}}{{end}}</td>
+</tr>
+{{end}}
+{{end}}

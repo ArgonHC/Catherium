@@ -108,6 +108,30 @@ their reach small:
 - Webhook redirects are not followed. Alert texts contain system names,
   mount points and error messages: send them only to services you trust.
 
+### Updates, jobs and transfers
+
+- Update management adds exactly one sudo rule per system: the service user
+  may run `/usr/local/sbin/catherium-pkg` with one of five fixed arguments
+  (check, upgrade, upgrade-security, reboot, version) as root. The script is
+  root-owned and takes no package names. Enable it only on systems that
+  Catherium should update; remove `/etc/sudoers.d/catherium` to revoke it.
+  Anyone who controls Catherium (or its unsealed keys) can install pending
+  updates and reboot those systems, nothing more.
+- Command jobs run arbitrary shell code as the Catherium user on every
+  target. Saving and running them needs a password and TOTP confirmation
+  from the last 5 minutes, and every save and run is audited with the full
+  command (first 1000 characters). Scheduled jobs run without a user
+  present: review them under **Jobs** like cron jobs.
+- Direct (rsync) transfers authorize a one-time key on the destination,
+  limited to the source's addresses, without forwarding (`restrict`) and
+  with an `expiry-time`, and remove it after the run. The source pins the
+  destination's confirmed host key. The relay mode needs no access between
+  the systems at all; prefer it if your systems should not talk to each
+  other.
+- Transfers and commands run with the Catherium user's rights on each
+  system. Do not add the user to privileged groups (`docker`, `disk`,
+  `wheel`, `sudo`) unless you accept that Catherium can use them.
+
 ### Syslog, terminal and network tools
 
 - The syslog receiver accepts only managed systems and the networks in

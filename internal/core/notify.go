@@ -47,7 +47,7 @@ type EventGroup struct {
 }
 
 // EventGroups lists the families in display order.
-var EventGroups = []EventGroup{{"system", "Systems"}, {"resource", "Resources"}, {"hardware", "Hardware (SNMP)"}, {"catherium", "Catherium"}}
+var EventGroups = []EventGroup{{"system", "Systems"}, {"resource", "Resources"}, {"hardware", "Hardware (SNMP)"}, {"updates", "Package updates"}, {"job", "Jobs"}, {"catherium", "Catherium"}}
 
 // Events lists all events the monitor raises.
 var Events = []EventInfo{
@@ -66,6 +66,10 @@ var Events = []EventInfo{
 	{"hardware.fan", "hardware", "Fan failure"},
 	{"hardware.psu", "hardware", "Power supply failure"},
 	{"hardware.temp", "hardware", "Temperature too high"},
+	{"updates.security", "updates", "Security updates available"},
+	{"updates.available", "updates", "Package updates available"},
+	{"updates.reboot", "updates", "Reboot required"},
+	{"job.failed", "job", "Job failed"},
 	{"catherium.sealed", "catherium", "Catherium is sealed"},
 	{"catherium.cert", "catherium", "HTTPS certificate expires"},
 	{"catherium.update", "catherium", "Catherium update available"},

@@ -21,6 +21,7 @@ import (
 	"github.com/ArgonHC/Catherium/internal/collect"
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
+	"github.com/ArgonHC/Catherium/internal/jobs"
 	"github.com/ArgonHC/Catherium/internal/keystore"
 	"github.com/ArgonHC/Catherium/internal/monitor"
 	"github.com/ArgonHC/Catherium/internal/selfupdate"
@@ -46,6 +47,7 @@ type Server struct {
 	Updates   *selfupdate.Checker
 	Monitor   *monitor.Monitor
 	Syslog    *syslog.Server
+	Jobs      *jobs.Runner
 
 	sessions   *sessionStore
 	term       terminals
@@ -142,10 +144,33 @@ var funcs = template.FuncMap{
 		}
 		return m
 	},
-	"add":   func(a, b int) int { return a + b },
-	"sub":   func(a, b int) int { return a - b },
-	"join":  strings.Join,
-	"lower": strings.ToLower,
+	"add":       func(a, b int) int { return a + b },
+	"sub":       func(a, b int) int { return a - b },
+	"join":      strings.Join,
+	"lower":     strings.ToLower,
+	"kindTitle": core.KindTitle,
+	"runClass": func(st string) string {
+		switch st {
+		case core.RunOK:
+			return "ok"
+		case core.RunFailed, core.RunInterrupted:
+			return "bad"
+		case core.RunPartial, core.RunCanceled:
+			return "warn"
+		case core.RunRunning, core.RunPending:
+			return "info"
+		}
+		return "neutral"
+	},
+	"dur": func(d time.Duration) string {
+		switch {
+		case d <= 0:
+			return "—"
+		case d < time.Second:
+			return "< 1s"
+		}
+		return d.Round(time.Second).String()
+	},
 	"fsPct": func(f core.FS) float64 {
 		if f.Size == 0 {
 			return 0
@@ -234,7 +259,7 @@ func offsetClass(p *float64) string {
 }
 
 func (s *Server) loadTemplates() error {
-	base, err := template.New("base").Funcs(funcs).ParseFS(templateFS, "templates/layout.html")
+	base, err := template.New("base").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partial_*.html")
 	if err != nil {
 		return err
 	}
@@ -245,7 +270,7 @@ func (s *Server) loadTemplates() error {
 	}
 	for _, e := range entries {
 		name := strings.TrimSuffix(strings.TrimPrefix(e, "templates/"), ".html")
-		if name == "layout" {
+		if name == "layout" || strings.HasPrefix(name, "partial_") {
 			continue
 		}
 		t, err := template.Must(base.Clone()).ParseFS(templateFS, e)
@@ -302,6 +327,20 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /systems/{id}/terminal", a(s.terminalStart))
 	mux.Handle("GET /systems/{id}/terminal/ws", a(s.terminalSocket))
 
+	mux.Handle("GET /updates", a(s.updatesPage))
+	mux.Handle("GET /updates/{id}", a(s.updatesSystem))
+	mux.Handle("POST /updates/check", a(s.updatesCheck))
+	mux.Handle("POST /updates/install", a(s.updatesInstall))
+	mux.Handle("POST /updates/reboot", a(s.updatesReboot))
+	mux.Handle("GET /jobs", a(s.jobsPage))
+	mux.Handle("GET /jobs/new", a(s.jobNew))
+	mux.Handle("POST /jobs", a(s.jobCreate))
+	mux.Handle("GET /jobs/{id}", a(s.jobEdit))
+	mux.Handle("POST /jobs/{id}/edit", a(s.jobUpdate))
+	mux.Handle("POST /jobs/{id}/delete", a(s.jobDelete))
+	mux.Handle("POST /jobs/{id}/run", a(s.jobRun))
+	mux.Handle("GET /jobs/runs/{id}", a(s.runPage))
+	mux.Handle("POST /jobs/runs/{id}/cancel", a(s.runCancel))
 	mux.Handle("GET /tools", a(s.toolsPage))
 	mux.Handle("POST /tools", a(s.toolsRun))
 	mux.Handle("GET /syslog", a(s.syslogPage))

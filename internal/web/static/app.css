@@ -238,3 +238,18 @@ table.logs .logmsg { white-space: pre-wrap; word-break: break-word; min-width: 2
 .terminal-box #terminal { height: 100%; }
 .tool-output { white-space: pre-wrap; max-height: 60vh; overflow: auto; }
 .btn-row { align-items: center; }
+
+/* v0.4: updates and jobs */
+.flash.info { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.btn-row.end { justify-content: flex-end; margin: 0; flex-wrap: nowrap; }
+pre.job-output { max-height: 32rem; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: .82rem; }
+.result-head { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.result-head .muted { font-size: .85rem; }
+details.result { border-top: 1px solid var(--border); padding: .6rem 1rem; }
+details.result > summary { cursor: pointer; list-style: none; }
+details.result > summary::-webkit-details-marker { display: none; }
+textarea.code { font-family: var(--mono); font-size: .85rem; min-height: 10rem; }
+.target-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .1rem 1rem; }
+.btn:disabled, .btn[disabled] { opacity: .5; cursor: not-allowed; }
+.btn:disabled:hover { background: var(--surface); }
+.btn.primary:disabled:hover { background: var(--accent); filter: none; }

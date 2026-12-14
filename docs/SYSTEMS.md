@@ -10,6 +10,9 @@ is installed on the target, nothing listens on it.
 - A POSIX shell (`/bin/sh`: dash, bash, BusyBox ash all work).
 - Linux `/proc` and `/sys`. Optional tools improve the details: `ip` (or
   `ifconfig`), `df`, `resolvectl`, `chronyc`/`timedatectl`, `getent`.
+- For update management: `sudo` and apt, dnf/yum, zypper or apk, plus the
+  one-time enable command from the Updates page ([UPDATES.md](UPDATES.md)).
+  For transfers: `tar` (relay) or `rsync` (direct).
 
 Tested in 0.1: Debian, Ubuntu, Proxmox VE (host and LXC), RHEL family,
 Alpine and BusyBox-based systems. QNAP QTS/QuTS hero see
@@ -46,12 +49,13 @@ What it does and does not do:
   sudo rights**. Everything Catherium reads in 0.1 is readable by
   unprivileged users.
 - `restrict` disables port, agent and X11 forwarding for the key; `pty`
-  re-allows a terminal for the web terminal planned for 0.3.
+  re-allows a terminal for the web terminal.
 - If you set *Settings › Allowed source addresses*, the key also gets
   `from="…"`, so it only works from Catherium's address.
 - It is idempotent: running it again replaces the key.
-- From 0.4 on (update manager) an optional, narrow sudoers file will allow
-  exactly the package manager commands — shown separately, so you decide.
+- Update management is a separate, optional command on the *Updates* page:
+  it installs a root-owned helper and a sudo rule for exactly its five
+  actions, so you decide per system ([UPDATES.md](UPDATES.md)).
 
 To remove access, run the removal command at the bottom of the *Setup*
 page (`userdel -r catherium`).
@@ -117,6 +121,12 @@ administrator account (less ideal: that account can change the NAS).
 Catherium detects QTS (`getcfg`) and shows the model and firmware.
 Volumes, RAID state, disk health and temperatures, fans and power supplies
 come from **SNMP**, because QTS exposes them reliably only there.
+
+Package updates are not managed on QTS (firmware and App Center update it);
+the Updates page shows the NAS as "not supported". Transfers to and from
+the NAS work in both modes as far as the user's share permissions allow
+(rsync is part of QTS). For the direct mode with the NAS as destination,
+the temporary key goes into the user's `authorized_keys` like the main key.
 
 ### SNMP on the QNAP
 

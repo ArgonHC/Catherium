@@ -20,8 +20,10 @@ import (
 	"github.com/ArgonHC/Catherium/internal/collect"
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
+	"github.com/ArgonHC/Catherium/internal/jobs"
 	"github.com/ArgonHC/Catherium/internal/monitor"
 	"github.com/ArgonHC/Catherium/internal/notify"
+	"github.com/ArgonHC/Catherium/internal/pkgmgr"
 	"github.com/ArgonHC/Catherium/internal/selfupdate"
 	"github.com/ArgonHC/Catherium/internal/sshx"
 	"github.com/ArgonHC/Catherium/internal/syslog"
@@ -79,6 +81,7 @@ func setup(t *testing.T) (*client, *core.Core, *Server) {
 		t.Fatal(err)
 	}
 	s.Updates = selfupdate.New("", "v0.1.0", false)
+	s.Jobs = jobs.New(c, s.Pool, c.Log)
 	ts := httptest.NewTLSServer(s.Handler())
 	t.Cleanup(ts.Close)
 	jar, _ := cookiejar.New(nil)
@@ -364,5 +367,74 @@ func TestTools(t *testing.T) {
 	}
 	if l, _ := c.AuditList("tool.run", 5, 0); len(l) != 1 {
 		t.Fatalf("audit: %d", len(l))
+	}
+}
+
+func TestUpdatesAndJobs(t *testing.T) {
+	cl, c, srv := setup(t)
+	login(t, cl, c)
+	sys, err := c.CreateSystem(core.SystemActor, core.SystemInput{Name: "deb-01", Address: "192.0.2.10", Port: 22, Username: "catherium", AuthMethod: core.AuthCatheriumKey, Enabled: true, SSHEnabled: true, Tags: "lab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SaveUpdateReport(sys.ID, pkgmgr.Report{Version: 1, Manager: "apt", Packages: []pkgmgr.Package{{Name: "openssl", Current: "3.0.1", New: "3.0.2", Security: true}, {Name: "tzdata", New: "2026f"}}, Reboot: true}, time.Now())
+	for path, want := range map[string]string{
+		"/updates": "1 security", "/updates/" + sys.ID: "openssl", "/systems/" + sys.ID: "reboot required",
+		"/jobs": "No saved jobs", "/jobs/new?kind=command": "sh -c", "/jobs/new?kind=transfer": "Relay through Catherium",
+		"/jobs/new?kind=update": "Only security updates", "/jobs/new?kind=reboot": "shutdown -r +1",
+	} {
+		resp, body := cl.do("GET", path, nil)
+		if !strings.Contains(body, want) || resp.StatusCode != 200 {
+			t.Errorf("%s (%d): %q missing", path, resp.StatusCode, want)
+		}
+		if strings.Contains(body, "ZgotmplZ") {
+			t.Errorf("%s: template problem", path)
+		}
+	}
+	if _, body := cl.do("GET", "/updates", nil); !strings.Contains(body, "/usr/local/sbin/catherium-pkg") || !strings.Contains(body, "visudo") {
+		t.Error("enable command missing")
+	}
+
+	// Save a command job (the fresh login counts as recent confirmation).
+	form := url.Values{"kind": {"command"}, "name": {"disk usage"}, "command": {"df -h /"}, "systems": {sys.ID}, "timeout": {"5"},
+		"when": {"schedule"}, "schedule": {"30 3 * * *"}, "enabled": {"on"}, "action": {"save"}}
+	resp, body := cl.do("POST", "/jobs", form)
+	if !strings.HasPrefix(resp.Request.URL.Path, "/jobs/") || !strings.Contains(body, "Job saved") {
+		t.Fatalf("save job: %s %s", resp.Request.URL, body)
+	}
+	list, _ := c.Jobs()
+	if len(list) != 1 || list[0].Schedule != "30 3 * * *" || list[0].NextRun.IsZero() || list[0].Timeout != 5*time.Minute {
+		t.Fatalf("jobs: %+v", list)
+	}
+	// Run it: the host key is not confirmed, so the system is skipped.
+	resp, body = cl.do("POST", "/jobs/"+list[0].ID+"/run", url.Values{})
+	if !strings.HasPrefix(resp.Request.URL.Path, "/jobs/runs/") {
+		t.Fatalf("run: %s", resp.Request.URL)
+	}
+	srv.Jobs.Wait()
+	_, body = cl.do("GET", resp.Request.URL.Path, nil)
+	if !strings.Contains(body, "skipped") || !strings.Contains(body, "host key is not confirmed") {
+		t.Errorf("run page: %s", body)
+	}
+
+	// Without a recent confirmation, the form is shown again with the input.
+	srv.sessions.mu.Lock()
+	for _, x := range srv.sessions.m {
+		x.ReauthAt = time.Now().Add(-time.Hour)
+	}
+	srv.sessions.mu.Unlock()
+	form.Set("name", "second")
+	form.Set("command", "echo keep-me")
+	resp, body = cl.do("POST", "/jobs", form)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "echo keep-me") || !strings.Contains(body, "Confirm identity") {
+		t.Fatalf("step-up: %d", resp.StatusCode)
+	}
+	if list, _ := c.Jobs(); len(list) != 1 {
+		t.Fatal("job saved without confirmation")
+	}
+	// Update jobs need no step-up.
+	resp, _ = cl.do("POST", "/jobs", url.Values{"kind": {"update"}, "name": {"nightly"}, "all": {"on"}, "timeout": {"60"}, "when": {"manual"}, "action": {"save"}})
+	if list, _ := c.Jobs(); len(list) != 2 {
+		t.Fatalf("update job not saved: %d", resp.StatusCode)
 	}
 }

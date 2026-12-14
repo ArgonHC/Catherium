@@ -1,0 +1,26 @@
+{{define "enable"}}
+<p>Catherium's user has no administrative rights. To check for and install package updates, run this command once on each system (as a user with sudo rights). It installs the small, root-owned script <code>/usr/local/sbin/catherium-pkg</code> and a sudo rule that allows <code>{{.User}}</code> to run exactly its five actions (check, install all updates, install security updates, reboot, version) and nothing else. The sudo rule is checked with <code>visudo</code> before it is activated.</p>
+<div class="btn-row"><button type="button" class="btn primary" data-copy="#enable-script">Copy command</button></div>
+<pre class="script" id="enable-script">{{.Script}}</pre>
+<details>
+  <summary>Systems managed as root, removal</summary>
+  <p>If Catherium logs in as <code>root</code>, no sudo rule is needed; install only the script:</p>
+  <pre class="script" id="enable-root">{{.Root}}</pre>
+  <button type="button" class="btn small" data-copy="#enable-root">Copy command</button>
+  <p>To revoke update management, remove the script and the sudo rule:</p>
+  <pre id="enable-remove">{{.Remove}}</pre>
+  <button type="button" class="btn small" data-copy="#enable-remove">Copy command</button>
+</details>
+{{end}}
+{{define "updstatus"}}
+  {{if .Checking}}<span class="badge info">checking …</span>
+  {{else if not .Checked}}<span class="badge">not checked yet</span>
+  {{else if .St.NotEnabled}}<span class="badge warn" title="{{.St.Error}}">not enabled</span>
+  {{else if .St.Unsupported}}<span class="badge" title="{{.St.Error}}">not supported</span>
+  {{else if .St.Error}}<span class="badge bad" title="{{.St.Error}}">check failed</span>
+  {{else if gt .St.Security 0}}<span class="badge bad">{{.St.Security}} security</span>{{if gt .St.Total .St.Security}} <span class="badge warn">{{sub .St.Total .St.Security}} other</span>{{end}}
+  {{else if gt .St.Total 0}}<span class="badge warn">{{.St.Total}} updates</span>
+  {{else}}<span class="badge ok">up to date</span>{{end}}
+  {{if .St.Reboot}} <span class="badge warn">reboot required</span>{{end}}
+  {{if .St.Outdated}} <span class="badge" title="Run the enable command again to update catherium-pkg">old catherium-pkg</span>{{end}}
+{{end}}

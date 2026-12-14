@@ -8,7 +8,7 @@
     <li>allows it to log in only with Catherium's key, with port, agent and X11 forwarding switched off{{if .Data.Sources}} and only from {{join .Data.Sources ", "}}{{end}},</li>
     <li>prints the system's host key fingerprints so you can confirm them in step 2.</li>
   </ul>
-  <p class="muted small">Works on Debian, Ubuntu, Proxmox VE, RHEL, Rocky, Alma, Fedora, openSUSE, Arch and Alpine. Running it again is safe: it only replaces the key.</p>
+  <p class="muted small">Works on Debian, Ubuntu, Proxmox VE, RHEL, Rocky, Alma, Fedora, openSUSE, Arch and Alpine. Running it again is safe: it only replaces the key. To install package updates from Catherium, run the separate command on the <a href="/updates/{{.Data.Sys.ID}}">Updates page</a> afterwards.</p>
   <div class="btn-row"><button type="button" class="btn primary" data-copy="#setup-script">Copy command</button></div>
   <pre class="script" id="setup-script">{{.Data.Script}}</pre>
   {{if not .Data.Sources}}<p class="muted small">Tip: under <a href="/settings">Settings</a> you can restrict the key to Catherium's IP address.</p>{{end}}

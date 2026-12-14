@@ -1,0 +1,32 @@
+{{define "content"}}
+{{$r := .Data.Run}}{{$names := .Data.Names}}
+<div class="page-head">
+  <div><h1>Run #{{$r.ID}}: {{$r.Name}}</h1>
+  <span class="muted">{{kindTitle $r.Kind}} · started {{datetime $r.Started}} by {{if eq $r.Trigger "schedule"}}the schedule{{else}}{{$r.Actor}}{{end}} · {{dur $r.Duration}}</span></div>
+  <div class="btn-row">
+    <span class="badge {{runClass $r.Status}}" {{if $r.Running}}data-refresh="3"{{end}}>{{$r.Status}}</span>
+    {{if $r.Running}}<form method="post" action="/jobs/runs/{{$r.ID}}/cancel" data-confirm="Cancel this run? Running commands are stopped."><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn danger">Cancel</button></form>{{end}}
+    {{with .Data.Job}}<a class="btn" href="/jobs/{{.ID}}">Job</a>{{end}}
+    <a class="btn" href="/jobs">All jobs</a>
+  </div>
+</div>
+{{if eq $r.Kind "command"}}<details class="card"><summary><strong>Command</strong></summary><pre class="job-output">{{$r.Spec.Command}}</pre></details>{{end}}
+{{if eq $r.Kind "transfer"}}<section class="card"><p class="mono">{{index $names $r.Spec.Source}}:{{$r.Spec.SourcePath}} → {{index $names $r.Spec.Dest}}:{{$r.Spec.DestPath}}</p><p class="muted small">Mode: {{$r.Spec.Mode}}{{if $r.Spec.Delete}}, deleting extra files{{end}}</p></section>{{end}}
+{{if eq $r.Kind "update"}}<section class="card"><p>{{if $r.Spec.SecurityOnly}}Security updates only{{else}}All updates{{end}}{{if $r.Spec.RebootIfNeeded}}, reboot if required{{end}}.</p></section>{{end}}
+
+<section class="card flush">
+  <h2 class="pad">Systems</h2>
+  {{range $r.Results}}
+  <details class="result" {{if or (eq (len $r.Results) 1) (eq .Status "failed") (eq .Status "running")}}open{{end}}>
+    <summary class="result-head">
+      <span class="badge {{runClass .Status}}">{{.Status}}</span>
+      <strong>{{.Name}}</strong>
+      {{with .Error}}<span class="text-bad small">{{.}}</span>{{end}}
+      <span class="muted">{{dur .Duration}}</span>
+    </summary>
+    {{if .Output}}<pre class="job-output">{{.Output}}</pre>{{else if eq .Status "running"}}<p class="muted small">Waiting for output …</p>{{end}}
+  </details>
+  {{end}}
+</section>
+{{if $r.Running}}<p class="muted small">This page reloads every few seconds while the run is in progress.</p>{{end}}
+{{end}}

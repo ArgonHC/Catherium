@@ -327,4 +327,58 @@ CREATE TABLE syslog (
 CREATE INDEX syslog_received ON syslog(received);
 CREATE INDEX syslog_system ON syslog(system_id, received);
 `,
+	// 4: package updates, jobs and transfers (v0.4)
+	`
+CREATE TABLE updates (
+	system_id TEXT PRIMARY KEY REFERENCES systems(id) ON DELETE CASCADE,
+	checked   INTEGER NOT NULL,
+	manager   TEXT NOT NULL DEFAULT '',
+	packages  TEXT NOT NULL DEFAULT '[]',
+	total     INTEGER NOT NULL DEFAULT 0,
+	security  INTEGER NOT NULL DEFAULT 0,
+	reboot    INTEGER NOT NULL DEFAULT 0,
+	wrapper   INTEGER NOT NULL DEFAULT 0,
+	error     TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE TABLE jobs (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL UNIQUE,
+	kind       TEXT NOT NULL,
+	spec       TEXT NOT NULL,
+	targets    TEXT NOT NULL DEFAULT '{}',
+	schedule   TEXT NOT NULL DEFAULT '',
+	timeout    INTEGER NOT NULL,
+	enabled    INTEGER NOT NULL DEFAULT 1,
+	created    INTEGER NOT NULL,
+	updated    INTEGER NOT NULL,
+	created_by TEXT NOT NULL DEFAULT '',
+	next_run   INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE job_runs (
+	id       INTEGER PRIMARY KEY,
+	job_id   TEXT NOT NULL DEFAULT '',
+	name     TEXT NOT NULL,
+	kind     TEXT NOT NULL,
+	spec     TEXT NOT NULL,
+	trigger  TEXT NOT NULL,
+	actor    TEXT NOT NULL DEFAULT '',
+	started  INTEGER NOT NULL,
+	finished INTEGER NOT NULL DEFAULT 0,
+	status   TEXT NOT NULL
+) STRICT;
+CREATE INDEX job_runs_job ON job_runs(job_id, id);
+CREATE INDEX job_runs_started ON job_runs(started);
+CREATE TABLE job_results (
+	run_id    INTEGER NOT NULL REFERENCES job_runs(id) ON DELETE CASCADE,
+	system_id TEXT NOT NULL,
+	name      TEXT NOT NULL,
+	started   INTEGER NOT NULL DEFAULT 0,
+	finished  INTEGER NOT NULL DEFAULT 0,
+	status    TEXT NOT NULL,
+	exit_code INTEGER NOT NULL DEFAULT 0,
+	output    TEXT NOT NULL DEFAULT '',
+	error     TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, system_id)
+) STRICT;
+`,
 }

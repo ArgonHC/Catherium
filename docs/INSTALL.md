@@ -245,6 +245,15 @@ user with the stored credentials or as another user with a password you
 type in (not stored). *Network tools* runs ping, traceroute, DNS and port
 checks on a managed system, and DNS, port and TLS checks on Catherium.
 
+### Updates, jobs and transfers
+
+*Updates* lists the available package updates of all systems. Catherium's
+user has no root rights, so each system needs a one-time command that
+installs a small root-owned helper and a narrow sudo rule (copy it from the
+Updates page). *Jobs & transfers* runs commands, updates, reboots and file
+copies on demand or on a cron schedule. Details:
+[UPDATES.md](UPDATES.md).
+
 ---
 
 ## 7. Users
@@ -359,6 +368,7 @@ sudo systemctl start catherium
 |---|---|---|
 | 8443/tcp | inbound | web UI (HTTPS) |
 | 22/tcp (or custom) | outbound | SSH to managed systems |
+| 22/tcp (or custom) | between systems | only for direct (rsync) transfers: from the source to the destination |
 | 161/udp | outbound | SNMP to systems with SNMP enabled |
 | 514/udp, 514/tcp | inbound | syslog from managed systems (6514/tcp with TLS, optional) |
 | 587, 465 or 25/tcp | outbound | SMTP for e-mail targets |

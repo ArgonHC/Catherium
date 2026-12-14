@@ -12,6 +12,7 @@
 <p align="center">
   <a href="docs/INSTALL.md">Installation</a> ·
   <a href="docs/SYSTEMS.md">Adding systems</a> ·
+  <a href="docs/UPDATES.md">Updates &amp; jobs</a> ·
   <a href="docs/HARDENING.md">Hardening</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="SECURITY.md">Security</a> ·
@@ -31,15 +32,29 @@ It runs as a single Go binary with a hardened systemd unit on Debian,
 Ubuntu, Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, CentOS Stream,
 openSUSE Leap and SLES — no Docker, no database server, no runtime.
 
-> **Status:** 0.3. Login, TLS, the system inventory, long-term graphs,
-> SNMP, alerts with notifications, a syslog server, a web SSH terminal and
-> network tools work; jobs, updates and file transfers follow in the next
-> releases (see the [roadmap](#roadmap)). Not independently
-> audited yet. Read [SECURITY.md](SECURITY.md) before relying on it.
+> **Status:** 0.4. Login, TLS, the system inventory, long-term graphs,
+> SNMP, alerts with notifications, a syslog server, a web SSH terminal,
+> network tools, package updates, scheduled jobs and file transfers work;
+> a file browser, passkeys and an API follow (see the [roadmap](#roadmap)).
+> Not independently audited yet. Read [SECURITY.md](SECURITY.md) before relying on it.
 
 ## Features
 
-**New in 0.3: logs, terminal, network tools**
+**New in 0.4: updates, jobs, file transfers**
+- **Update manager** for apt, dnf/yum, zypper and apk: available and
+  security updates of all systems at a glance, "reboot required", install
+  on one or all systems with live output. Root rights are limited to one
+  root-owned helper with five fixed actions through one sudo rule,
+  generated as a copy-and-paste command.
+- **Jobs**: commands, updates, reboots and transfers on systems or tags,
+  on demand or on a cron schedule, with a run history, output and exit
+  codes per system, cancel, and an alert when a job fails.
+- **File transfers** between systems, relayed through Catherium (`tar`
+  streams, no connection between the systems needed) or directly with
+  rsync using a one-time key that only the source can use, expires and is
+  removed after the run. Guide: [docs/UPDATES.md](docs/UPDATES.md).
+
+**0.3: logs, terminal, network tools**
 - **Syslog server** on 514/udp and 514/tcp (optional TLS on 6514, RFC 5425)
   for RFC 5424 and BSD syslog. Only managed systems and configured networks
   may send; rate limited per sender. Search by system, severity and text,
@@ -147,8 +162,8 @@ system. Details: [docs/INSTALL.md](docs/INSTALL.md).
 |---|---|
 | 0.1 | Foundation: login with TOTP, systems over SSH, dashboard, detail view, TLS, audit, installer |
 | 0.2 | Monitoring: longer metric history, per-NIC/VLAN graphs, disk IO, SNMP (QNAP TS-932PX first), alerts, notification center (e-mail, webhooks, ntfy, Gotify) with rules |
-| **0.3** | Syslog server, web SSH terminal, debugging tools (ping, traceroute, DNS, port, TLS) |
-| 0.4 | Update manager (apt, dnf, zypper, apk) with a narrow sudoers allowlist, job manager (one-off and scheduled), file transfer between systems (relay or direct rsync) |
+| 0.3 | Syslog server, web SSH terminal, debugging tools (ping, traceroute, DNS, port, TLS) |
+| **0.4** | Update manager (apt, dnf, zypper, apk) with a narrow sudoers allowlist, job manager (one-off and scheduled), file transfer between systems (relay or direct rsync) |
 | 0.5 | File browser, passkeys (WebAuthn), REST API, backups, ACME client |
 | 1.0 | External security review |
 

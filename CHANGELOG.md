@@ -4,6 +4,38 @@ All notable changes are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0 minor versions may
 change behaviour.
 
+## v0.4.0 — 2026-12-14
+
+Updates, jobs and file transfers.
+
+### Added
+- Update management for apt, dnf/yum, zypper and apk: Catherium checks
+  every system for package updates (every 6 hours, or on demand), marks
+  security updates and "reboot required", and installs all or only
+  security updates on one or all systems with live output. Root access is
+  limited to `/usr/local/sbin/catherium-pkg`, a root-owned helper with five
+  fixed actions, through one sudo rule that the Updates page generates as a
+  copy-and-paste command (checked with `visudo` before it is activated).
+- Jobs: run a shell command, install updates, reboot, or transfer files on
+  systems selected by name, tag or "all", on demand, once without saving,
+  or on a cron schedule (five fields, names, steps, `@daily` and friends).
+  Per-system time limit, parallelism, live output, cancel, a history of
+  runs with output and exit codes (90 days), audit entries for every
+  change and run. Saving and running commands, transfers and reboots needs
+  a fresh password and TOTP confirmation.
+- File transfers between systems: relayed through Catherium (`tar` over
+  both SSH connections, no connectivity between the systems needed) or
+  directly with rsync, using a one-time Ed25519 key that is limited to the
+  source's addresses, has an expiry time and is removed after the run;
+  the source pins the destination's confirmed host key. Optional
+  `--delete`.
+- Alert events `updates.security`, `updates.available`, `updates.reboot`
+  and `job.failed`.
+- Package update summary on each system page, "Run command" button.
+- `[jobs]` configuration: `workers`, `update_check`, `retain`,
+  `max_output`.
+- New guide [docs/UPDATES.md](docs/UPDATES.md).
+
 ## v0.3.0 — 2026-12-14
 
 Logs, terminal and network tools.

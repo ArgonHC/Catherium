@@ -22,6 +22,7 @@ import (
 	"github.com/ArgonHC/Catherium/internal/collect"
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
+	"github.com/ArgonHC/Catherium/internal/jobs"
 	"github.com/ArgonHC/Catherium/internal/monitor"
 	"github.com/ArgonHC/Catherium/internal/notify"
 	"github.com/ArgonHC/Catherium/internal/selfupdate"
@@ -179,11 +180,14 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		return ""
 	}
 	coll.OnRound = mon.Trigger
+	runner := jobs.New(c, pool, log)
+	runner.Workers, runner.CheckEvery, runner.Retain, runner.MaxOutput = cfg.Jobs.Workers, cfg.Jobs.UpdateCheck.Duration, cfg.Jobs.Retain.Duration, cfg.Jobs.MaxOutput
+	runner.OnFinish = mon.Trigger
 	ws, err := web.New(c, cfg, log)
 	if err != nil {
 		return err
 	}
-	ws.Pool, ws.Collector, ws.TLS, ws.Updates, ws.Monitor = pool, coll, tlsMgr, upd, mon
+	ws.Pool, ws.Collector, ws.TLS, ws.Updates, ws.Monitor, ws.Jobs = pool, coll, tlsMgr, upd, mon, runner
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -220,6 +224,8 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	ws.Syslog = startSyslog(ctx, c, cfg.Syslog, tlsMgr.TLSConfig, log)
 	monDone := make(chan struct{})
 	go func() { mon.Run(ctx); close(monDone) }()
+	jobsDone := make(chan struct{})
+	go func() { runner.Run(ctx); close(jobsDone) }()
 	go maintenance(ctx, ws, upd, log)
 
 	select {
@@ -236,6 +242,10 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	cancel()
 	select {
 	case <-monDone:
+	case <-sctx.Done():
+	}
+	select {
+	case <-jobsDone:
 	case <-sctx.Done():
 	}
 	pool.CloseAll()

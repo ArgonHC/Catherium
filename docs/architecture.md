@@ -29,6 +29,9 @@ no external services.
 | `internal/monitor` | alert evaluation against thresholds, dispatch to rules and targets with retries |
 | `internal/notify` | delivery: SMTP (STARTTLS/TLS), webhooks (JSON/Slack/Discord, HMAC), ntfy, Gotify |
 | `internal/syslog` | syslog receiver: UDP/TCP/TLS listeners, RFC 5424/3164 parser, rate limit, batched writes |
+| `internal/pkgmgr` | `catherium-pkg` (the root-owned update helper, embedded), its sudo setup command and the parser of its output |
+| `internal/jobs` | job runner: scheduled jobs, update checks, command/update/reboot runs, relay and direct (rsync) transfers |
+| `internal/cron` | five-field cron expressions and next-run computation |
 | `internal/diag` | network tools: validated ping/traceroute/DNS/port scripts for systems, DNS/port/TLS checks on Catherium |
 | `internal/onboard` | the copy-and-paste setup and removal commands |
 | `internal/tlscert` | bootstrap certificate, import and validation, hot reload |
@@ -124,6 +127,29 @@ carry terminal data, text frames carry window sizes. A watchdog closes the
 terminal after 15 minutes without input, after 8 hours, or when the web
 session ends.
 
+## Jobs and updates
+
+The runner ticks every 20 seconds: it starts enabled jobs whose `next_run`
+has passed (and computes the next one), starts update checks for systems
+whose last check is older than `jobs.update_check` (two at a time) and
+prunes old runs hourly. A run resolves its targets, stores a pending result
+per system and works on up to `jobs.workers` systems at once; output is
+streamed into a tail buffer (`jobs.max_output`) and saved every two seconds
+so the run page can show progress. Package operations on one system are
+serialised with a per-system lock. Runs that were in progress when
+Catherium stopped are marked "interrupted" at the next start.
+
+Update checks and installations run `catherium-pkg` through `sudo -n`. Its
+output uses marker lines (`@@version`, `@@manager`, `@@pkg name old new
+security`, `@@reboot`) so the parser ignores the package manager's own
+messages.
+
+Relay transfers open one SSH session on each system (pooled connections)
+and copy the source's stdout to the destination's stdin. Direct transfers
+use a fresh Ed25519 key, authorized on the destination with `from=`,
+`restrict` and `expiry-time`, and a private known_hosts file with the
+destination's pinned host key on the source.
+
 ## Web security
 
 - Server-rendered pages, no third-party JavaScript, CSP
@@ -151,5 +177,9 @@ session ends.
 | `notify_rules` | events, scope, minimum severity, targets, resolve and repeat options |
 | `alerts` | open and resolved alerts (one open alert per system, event and key) |
 | `syslog` | received messages (sender, system, facility, severity, program, text) |
+| `updates` | last update check per system: package manager, packages (JSON), counts, reboot flag, helper version, error |
+| `jobs` | saved jobs: kind, settings (JSON), targets (JSON), cron schedule, time limit, next run |
+| `job_runs` | runs of saved and one-off jobs with a copy of their settings, trigger, user and status |
+| `job_results` | per-system status, exit code, output and error of a run |
 | `notify_log` | delivery attempts (kept 90 days, like resolved alerts) |
 | `audit` | actor, action, target, result, HMAC chain |

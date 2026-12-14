@@ -1,0 +1,48 @@
+{{define "content"}}
+{{$s := .Data.Sys}}{{$u := .Data.St}}
+<div class="page-head">
+  <div><h1>Updates: {{$s.Name}}</h1><span class="muted">{{with $u.Manager}}{{.}} · {{end}}{{if .Data.Checked}}checked {{ago $u.Checked}}{{else}}not checked yet{{end}}</span></div>
+  <div class="btn-row">
+    <a class="btn" href="/systems/{{$s.ID}}">System</a>
+    <form method="post" action="/updates/check"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="system" value="{{$s.ID}}"><button class="btn" {{if not .Data.Ready}}disabled{{end}}>Check now</button></form>
+    <form method="post" action="/updates/reboot" data-confirm="Reboot {{$s.Name}} in one minute?"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="system" value="{{$s.ID}}"><button class="btn danger" {{if not .Data.Ready}}disabled{{end}}>Reboot</button></form>
+  </div>
+</div>
+{{if .Data.Checking}}<div class="flash info">A check is running. Reload the page in a moment.</div>{{end}}
+{{if $u.Error}}<div class="flash {{if or $u.NotEnabled $u.Unsupported}}warn{{else}}bad{{end}}"><strong>Last check:</strong> {{$u.Error}}</div>{{end}}
+{{if $u.Reboot}}<div class="flash warn">A reboot is required so that updated packages (for example the kernel) take effect.</div>{{end}}
+{{if $u.Outdated}}<div class="flash info">This system runs an older version of catherium-pkg ({{$u.Wrapper}}). Run the enable command below again to update it.</div>{{end}}
+
+{{if $u.Packages}}
+<form method="post" action="/updates/install" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="system" value="{{$s.ID}}">
+  <h2>Install</h2>
+  <label class="check"><input type="checkbox" name="security" {{if not (gt $u.Security 0)}}disabled{{end}}> Only security updates ({{$u.Security}}){{if eq $u.Manager "apk"}} <span class="muted small">(not available for apk)</span>{{end}}</label>
+  <label class="check"><input type="checkbox" name="reboot"> Reboot afterwards if required</label>
+  <button class="btn primary">Install updates</button>
+</form>
+<section class="card flush">
+  <h2 class="pad">{{len $u.Packages}} available update(s)</h2>
+  <table class="data compact">
+    <thead><tr><th>Package</th><th>Installed</th><th>New version</th><th></th></tr></thead>
+    <tbody>{{range $u.Packages}}<tr><td class="mono">{{.Name}}</td><td class="mono small">{{with .Current}}{{.}}{{else}}—{{end}}</td><td class="mono small">{{.New}}</td><td>{{if .Security}}<span class="badge bad">security</span>{{end}}</td></tr>{{end}}</tbody>
+  </table>
+</section>
+{{else if and .Data.Checked (not $u.Error)}}
+<section class="card"><p class="text-ok"><strong>{{$s.Name}} is up to date.</strong></p></section>
+{{end}}
+
+{{if .Data.Runs}}
+<section class="card flush">
+  <h2 class="pad">Recent job runs on {{$s.Name}}</h2>
+  <table class="data compact"><tbody>
+  {{range .Data.Runs}}<tr><td><a href="/jobs/runs/{{.ID}}">#{{.ID}} {{.Name}}</a></td><td><span class="badge {{runClass .Status}}">{{.Status}}</span></td><td class="small">{{datetime .Started}}</td><td class="small muted">{{.Actor}}</td></tr>{{end}}
+  </tbody></table>
+</section>
+{{end}}
+
+<details class="card" {{if or (not .Data.Checked) $u.NotEnabled $u.Outdated}}open{{end}}>
+  <summary><strong>Enable update management on {{$s.Name}}</strong></summary>
+  {{template "enable" .Data.Enable}}
+</details>
+{{end}}

@@ -59,5 +59,15 @@ max_size       = 8192      # bytes per message, longer ones are cut
 check = true
 repo  = "ArgonHC/Catherium"
 
+[jobs]
+# Systems worked on at the same time by one job run.
+workers = 4
+# How often Catherium asks each system for package updates (needs update
+# management on the system, see docs/UPDATES.md). "0s" switches it off.
+update_check = "6h"
+# How long the history of job runs is kept, and how much output per system.
+retain = "2160h"
+max_output = 262144
+
 [log]
 level = "info"   # debug, info, warn, error

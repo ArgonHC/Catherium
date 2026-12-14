@@ -135,6 +135,22 @@
         tip.style.left = Math.max(0, left) + "px";
       });
     });
+    // Job run page: reload while the run is in progress, keep the scroll
+    // position and show the newest output of running systems.
+    var refresh = document.querySelector("[data-refresh]");
+    var key = "catherium-scroll:" + location.pathname;
+    try {
+      var y = sessionStorage.getItem(key);
+      if (y !== null) { sessionStorage.removeItem(key); window.scrollTo(0, parseInt(y, 10) || 0); }
+    } catch (e) { /* storage unavailable */ }
+    document.querySelectorAll("details.result[open] pre.job-output").forEach(function (p) { p.scrollTop = p.scrollHeight; });
+    if (refresh) {
+      setTimeout(function () {
+        if (document.hidden) { document.addEventListener("visibilitychange", function () { location.reload(); }, { once: true }); return; }
+        try { sessionStorage.setItem(key, String(window.scrollY)); } catch (e) { /* ignore */ }
+        location.reload();
+      }, (parseInt(refresh.getAttribute("data-refresh"), 10) || 3) * 1000);
+    }
     // Live dashboard via Server-Sent Events.
     var table = document.querySelector("table[data-live]");
     if (table && window.EventSource) {
