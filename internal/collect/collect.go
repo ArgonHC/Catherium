@@ -36,14 +36,16 @@ type Collector struct {
 	prevNet map[string]NetCounters
 	prevIf  map[string]snmpCounters
 	running map[string]bool
-	subs    map[chan struct{}]struct{}
+	// factsFailed remembers when collecting facts last failed.
+	factsFailed map[string]time.Time
+	subs        map[chan struct{}]struct{}
 }
 
 // New creates a collector.
 func New(c *core.Core, p *sshx.Pool, log *slog.Logger, metrics, facts time.Duration, workers int, retain time.Duration) *Collector {
 	return &Collector{Core: c, Pool: p, Log: log, MetricsInterval: metrics, FactsInterval: facts, Workers: workers, Retain: retain,
 		History: core.History{Raw: retain, FiveMin: 30 * 24 * time.Hour, Hour: 400 * 24 * time.Hour}, SNMPTimeout: 5 * time.Second,
-		prevCPU: map[string]CPUCounters{}, prevNet: map[string]NetCounters{}, prevIf: map[string]snmpCounters{}, running: map[string]bool{}, subs: map[chan struct{}]struct{}{}}
+		prevCPU: map[string]CPUCounters{}, prevNet: map[string]NetCounters{}, prevIf: map[string]snmpCounters{}, running: map[string]bool{}, factsFailed: map[string]time.Time{}, subs: map[chan struct{}]struct{}{}}
 }
 
 // Subscribe returns a channel that receives a signal after each poll round.
@@ -138,14 +140,22 @@ func (c *Collector) Round(ctx context.Context) {
 			if !doSSH {
 				return
 			}
-			if time.Since(s.FactsAt) > c.FactsInterval {
-				if _, err := c.PollFacts(ctx, s); err != nil {
-					c.fail(s, err)
-					return
-				}
-			}
+			// Metrics first: a failing inventory must not stop monitoring.
 			if _, err := c.PollMetrics(ctx, s); err != nil {
 				c.fail(s, err)
+				return
+			}
+			if c.factsDue(s) {
+				if _, err := c.PollFacts(ctx, s); err != nil {
+					c.Log.Warn("collecting facts failed", "system", s.Name, "err", err)
+					c.mu.Lock()
+					c.factsFailed[s.ID] = time.Now()
+					c.mu.Unlock()
+				} else {
+					c.mu.Lock()
+					delete(c.factsFailed, s.ID)
+					c.mu.Unlock()
+				}
 			}
 		}(s)
 	}
@@ -154,6 +164,19 @@ func (c *Collector) Round(ctx context.Context) {
 		c.OnRound()
 	}
 	c.publish()
+}
+
+// factsDue reports whether the inventory should be collected now. After a
+// failure it is retried every 10 minutes (or the facts interval if shorter)
+// instead of in every round.
+func (c *Collector) factsDue(s core.System) bool {
+	if time.Since(s.FactsAt) <= c.FactsInterval {
+		return false
+	}
+	c.mu.Lock()
+	failed, ok := c.factsFailed[s.ID]
+	c.mu.Unlock()
+	return !ok || time.Since(failed) >= min(10*time.Minute, c.FactsInterval)
 }
 
 func (c *Collector) fail(s core.System, err error) {
@@ -232,7 +255,9 @@ func (c *Collector) PollMetrics(ctx context.Context, s core.System) (core.Sample
 
 // PollFacts collects the inventory and stores it.
 func (c *Collector) PollFacts(ctx context.Context, s core.System) (core.Facts, error) {
-	res, err := c.Pool.Run(ctx, s, FactsScript, nil, 1<<20)
+	// The facts script runs more commands than the metrics script; each
+	// blocking one is limited to 3 s, so allow it twice the command timeout.
+	res, err := c.Pool.RunTimeout(ctx, s, FactsScript, nil, 1<<20, 2*c.Pool.CommandTimeout)
 	if err != nil {
 		return core.Facts{}, fmt.Errorf("facts: %w", withStderr(err, res.Stderr))
 	}

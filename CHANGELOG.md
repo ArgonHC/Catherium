@@ -4,6 +4,16 @@ All notable changes are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0 minor versions may
 change behaviour.
 
+## Unreleased
+
+### Fixed
+- Proxmox LXC and other containers were polled only sometimes: commands in
+  the inventory script (`timedatectl`, `resolvectl`, `hostname -f`, `df`,
+  …) could block on D-Bus, DNS or network mounts until the command timeout,
+  and a failed inventory stopped the metrics poll and was retried in every
+  round. Blocking commands are now limited to 3 s, metrics are collected
+  first, and a failed inventory is retried every 10 minutes.
+
 ## v0.2.0 — 2026-12-14
 
 Monitoring, SNMP and alerts.

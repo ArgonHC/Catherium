@@ -33,14 +33,23 @@ exit 0
 `
 
 // FactsScript is run every facts interval and when a system is added.
+//
+// Commands that can block are wrapped in t(), which limits them to a few
+// seconds where timeout(1) exists (coreutils "timeout 3", old BusyBox
+// "timeout -t 3"): in containers timedatectl and resolvectl may wait 25 s
+// for a D-Bus service that cannot start, hostname -f for a dead resolver
+// and df for a hung network mount.
 const FactsScript = `LC_ALL=C; export LC_ALL
 s() { echo "@@$1"; }
+if timeout 1 true >/dev/null 2>&1; then t() { timeout 3 "$@"; }
+elif timeout -t 1 true >/dev/null 2>&1; then t() { timeout -t 3 "$@"; }
+else t() { "$@"; }; fi
 s hostname; cat /proc/sys/kernel/hostname 2>/dev/null || hostname
-s fqdn; hostname -f 2>/dev/null
+s fqdn; t hostname -f 2>/dev/null
 s osrelease; cat /etc/os-release 2>/dev/null || cat /usr/lib/os-release 2>/dev/null
-s qnap; if [ -f /etc/config/uLinux.conf ]; then echo "model=$(getcfg System Model 2>/dev/null)"; echo "version=$(getcfg System Version 2>/dev/null)"; fi
+s qnap; if [ -f /etc/config/uLinux.conf ]; then echo "model=$(t getcfg System Model 2>/dev/null)"; echo "version=$(t getcfg System Version 2>/dev/null)"; fi
 s uname; uname -r; uname -m
-s virt; systemd-detect-virt 2>/dev/null; cat /run/systemd/container 2>/dev/null; echo; grep -c '^flags.* hypervisor' /proc/cpuinfo 2>/dev/null
+s virt; t systemd-detect-virt 2>/dev/null; cat /run/systemd/container 2>/dev/null; echo; grep -c '^flags.* hypervisor' /proc/cpuinfo 2>/dev/null
 s dmi; cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null
 s cpu; grep -m1 -E '^(model name|Hardware|cpu model|Processor)' /proc/cpuinfo 2>/dev/null; grep -c '^processor' /proc/cpuinfo 2>/dev/null
 s meminfo; grep -E '^MemTotal:' /proc/meminfo
@@ -52,13 +61,13 @@ s ifconfig; if ! command -v ip >/dev/null 2>&1; then ifconfig -a 2>/dev/null; fi
 s inet6; if ! command -v ip >/dev/null 2>&1; then cat /proc/net/if_inet6 2>/dev/null; fi
 s route; ip route show default 2>/dev/null
 s resolv; cat /etc/resolv.conf 2>/dev/null
-s resolvectl; resolvectl dns 2>/dev/null
-s timedatectl; timedatectl show 2>/dev/null
-s timesync; timedatectl show-timesync 2>/dev/null
-s chrony; chronyc -n sources 2>/dev/null
+s resolvectl; t resolvectl dns 2>/dev/null
+s timedatectl; t timedatectl show 2>/dev/null
+s timesync; t timedatectl show-timesync 2>/dev/null
+s chrony; t chronyc -n sources 2>/dev/null
 s ntpconf; grep -hE '^[[:space:]]*(server|pool)[[:space:]]' /etc/chrony.conf /etc/chrony/chrony.conf /etc/chrony/sources.d/*.sources /etc/ntp.conf /etc/ntpsec/ntp.conf /etc/openntpd/ntpd.conf 2>/dev/null; grep -hE '^(NTP|FallbackNTP)=' /etc/systemd/timesyncd.conf /etc/systemd/timesyncd.conf.d/*.conf 2>/dev/null
 s tz; cat /etc/timezone 2>/dev/null; readlink /etc/localtime 2>/dev/null
-s df; df -P -k -T 2>/dev/null || df -P -k 2>/dev/null
+s df; t df -P -k -T 2>/dev/null || t df -P -k 2>/dev/null
 s pkg; for p in apt-get dnf yum zypper pacman apk opkg; do if command -v $p >/dev/null 2>&1; then echo $p; break; fi; done
 exit 0
 `

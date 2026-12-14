@@ -66,8 +66,13 @@ type Result struct {
 // Run executes cmd (a fixed command or script, never built from user input
 // without quoting) and returns its output. maxOut limits stdout and stderr.
 func (p *Pool) Run(ctx context.Context, s core.System, cmd string, stdin []byte, maxOut int) (Result, error) {
+	return p.RunTimeout(ctx, s, cmd, stdin, maxOut, p.CommandTimeout)
+}
+
+// RunTimeout is Run with its own time limit.
+func (p *Pool) RunTimeout(ctx context.Context, s core.System, cmd string, stdin []byte, maxOut int, timeout time.Duration) (Result, error) {
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(ctx, p.CommandTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var res Result
 	var err error

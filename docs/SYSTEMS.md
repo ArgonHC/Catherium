@@ -75,6 +75,12 @@ the address or port of a system also resets the trust.
 - **Proxmox LXC / LXD / Incus containers**: add them like any host
   (SSH inside the container). Load and memory reflect the container's
   cgroup view where `/proc` is virtualised (LXCFS).
+  In unprivileged containers `timedatectl` and `resolvectl` often wait
+  for a D-Bus service that cannot start, and `hostname -f` or `df` can
+  hang on a broken resolver or a dead network mount. Catherium limits
+  each of these commands to 3 seconds and collects metrics even when the
+  inventory fails (it retries the inventory every 10 minutes and logs
+  the reason).
 - **Docker containers** usually have no SSH server; monitor the Docker
   host instead. Virtual bridges and `veth`/`docker*` interfaces are left
   out of the network totals so container traffic is not counted twice.
