@@ -26,10 +26,15 @@ type Collector struct {
 	FactsInterval   time.Duration
 	Workers         int
 	Retain          time.Duration
+	History         core.History
+	SNMPTimeout     time.Duration
+	// OnRound is called after every round (the monitor evaluates alerts).
+	OnRound func()
 
 	mu      sync.Mutex
 	prevCPU map[string]CPUCounters
 	prevNet map[string]NetCounters
+	prevIf  map[string]snmpCounters
 	running map[string]bool
 	subs    map[chan struct{}]struct{}
 }
@@ -37,7 +42,8 @@ type Collector struct {
 // New creates a collector.
 func New(c *core.Core, p *sshx.Pool, log *slog.Logger, metrics, facts time.Duration, workers int, retain time.Duration) *Collector {
 	return &Collector{Core: c, Pool: p, Log: log, MetricsInterval: metrics, FactsInterval: facts, Workers: workers, Retain: retain,
-		prevCPU: map[string]CPUCounters{}, prevNet: map[string]NetCounters{}, running: map[string]bool{}, subs: map[chan struct{}]struct{}{}}
+		History: core.History{Raw: retain, FiveMin: 30 * 24 * time.Hour, Hour: 400 * 24 * time.Hour}, SNMPTimeout: 5 * time.Second,
+		prevCPU: map[string]CPUCounters{}, prevNet: map[string]NetCounters{}, prevIf: map[string]snmpCounters{}, running: map[string]bool{}, subs: map[chan struct{}]struct{}{}}
 }
 
 // Subscribe returns a channel that receives a signal after each poll round.
@@ -70,6 +76,8 @@ func (c *Collector) Run(ctx context.Context) {
 	defer t.Stop()
 	prune := time.NewTicker(time.Hour)
 	defer prune.Stop()
+	rollup := time.NewTicker(5 * time.Minute)
+	defer rollup.Stop()
 	c.Round(ctx)
 	for {
 		select {
@@ -81,15 +89,19 @@ func (c *Collector) Run(ctx context.Context) {
 			if err := c.Core.PruneSamples(c.Retain); err != nil {
 				c.Log.Error("pruning metrics", "err", err)
 			}
+		case <-rollup.C:
+			if err := c.Core.Rollup(c.History, time.Now()); err != nil {
+				c.Log.Error("aggregating metrics", "err", err)
+			}
 		}
 	}
 }
 
-// Round polls every eligible system once (metrics, plus facts when due).
+// Round polls every eligible system once: SSH metrics (plus facts when
+// due) while unsealed, and SNMP always, since its credentials do not need
+// the master key.
 func (c *Collector) Round(ctx context.Context) {
-	if !c.Core.Keys.Unsealed() {
-		return
-	}
+	unsealed := c.Core.Keys.Unsealed()
 	systems, err := c.Core.Systems()
 	if err != nil {
 		c.Log.Error("listing systems", "err", err)
@@ -98,7 +110,9 @@ func (c *Collector) Round(ctx context.Context) {
 	sem := make(chan struct{}, c.Workers)
 	var wg sync.WaitGroup
 	for _, s := range systems {
-		if !s.Enabled || s.HostKeyStatus != core.HostKeyTrusted {
+		doSSH := s.Enabled && unsealed && s.SSHReady()
+		doSNMP := s.Enabled && s.SNMPVersion != ""
+		if !doSSH && !doSNMP {
 			continue
 		}
 		c.mu.Lock()
@@ -118,6 +132,12 @@ func (c *Collector) Round(ctx context.Context) {
 				c.mu.Unlock()
 				wg.Done()
 			}()
+			if doSNMP {
+				c.PollSNMP(ctx, s)
+			}
+			if !doSSH {
+				return
+			}
 			if time.Since(s.FactsAt) > c.FactsInterval {
 				if _, err := c.PollFacts(ctx, s); err != nil {
 					c.fail(s, err)
@@ -130,6 +150,9 @@ func (c *Collector) Round(ctx context.Context) {
 		}(s)
 	}
 	wg.Wait()
+	if c.OnRound != nil {
+		c.OnRound()
+	}
 	c.publish()
 }
 
@@ -167,6 +190,8 @@ func (c *Collector) PollMetrics(ctx context.Context, s core.System) (core.Sample
 	}
 	cpu, cpuOK := ParseStat(sec["stat"])
 	netm, netOK := ParseNetDev(sec["netdev"])
+	disks := ParseDiskstats(sec["diskstats"])
+	var series []core.SeriesPoint
 	c.mu.Lock()
 	if cpuOK {
 		if prev, ok := c.prevCPU[s.ID]; ok {
@@ -178,14 +203,27 @@ func (c *Collector) PollMetrics(ctx context.Context, s core.System) (core.Sample
 	}
 	if netOK {
 		rx, tx := SumNet(netm)
-		cur := NetCounters{Rx: rx, Tx: tx, At: t1}
+		cur := NetCounters{Rx: rx, Tx: tx, At: t1, Ifaces: netm, Disks: disks}
 		if prev, ok := c.prevNet[s.ID]; ok {
 			sm.NetRx, sm.NetTx = Rate(prev, cur)
+			for name, r := range IfaceRates(prev.Ifaces, netm, t1.Sub(prev.At)) {
+				series = append(series, core.SeriesPoint{Kind: core.SeriesNet, Name: name, A: core.F(r[0]), B: core.F(r[1])})
+			}
+			per, rd, wr, ok := DiskRates(prev.Disks, disks, t1.Sub(prev.At))
+			if ok {
+				sm.DiskRead, sm.DiskWrite = &rd, &wr
+			}
+			for name, r := range per {
+				series = append(series, core.SeriesPoint{Kind: core.SeriesDisk, Name: name, A: core.F(r.Read), B: core.F(r.Write), C: core.F(r.Busy)})
+			}
 		}
 		c.prevNet[s.ID] = cur
 	}
 	c.mu.Unlock()
 	if err := c.Core.SaveSample(sm); err != nil {
+		return sm, err
+	}
+	if err := c.Core.SaveSeries(s.ID, t1, series); err != nil {
 		return sm, err
 	}
 	c.Core.RecordSeen(s.ID)

@@ -1,0 +1,43 @@
+{{define "content"}}
+<div class="page-head"><h1>{{.Title}}</h1><a class="btn" href="/notifications#rules">Back</a></div>
+{{$r := .Data.Rule}}{{$d := .Data}}
+{{if not .Data.Targets}}<div class="flash warn">Add a notification target first.</div>{{end}}
+<form method="post" action="{{if .Data.New}}/notifications/rules{{else}}/notifications/rules/{{$r.ID}}/edit{{end}}" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="form-grid">
+    <label class="field">Name<input name="name" value="{{$r.Name}}" required maxlength="64" placeholder="Critical to phone" autofocus></label>
+    <label class="field">From severity
+      <select name="min_severity">{{range .Data.Severities}}<option {{if eq . $r.MinSeverity}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+    <fieldset class="field span2"><legend>Events</legend>
+      <label class="check"><input type="checkbox" name="events" value="*" {{if call $d.Has $r.Events "*"}}checked{{end}}> <strong>All events</strong></label>
+      <div class="event-groups">
+      {{range $g := .Data.Groups}}{{$all := printf "%s.*" $g.Prefix}}
+        <div>
+          <label class="check"><input type="checkbox" name="events" value="{{$all}}" {{if call $d.Has $r.Events $all}}checked{{end}}> <strong>All: {{$g.Title}}</strong></label>
+          {{range $d.Events}}{{if eq .Group $g.Prefix}}
+          <label class="check" title="{{.Name}}"><input type="checkbox" name="events" value="{{.Name}}" {{if call $d.Has $r.Events .Name}}checked{{end}}> {{.Title}}</label>
+          {{end}}{{end}}
+        </div>
+      {{end}}
+      </div>
+    </fieldset>
+    <label class="field">Systems
+      <select name="scope_kind">
+        <option value="" {{if eq .Data.ScopeKind ""}}selected{{end}}>All systems and Catherium itself</option>
+        <option value="tag" {{if eq .Data.ScopeKind "tag"}}selected{{end}}>Systems with a tag</option>
+        <option value="system" {{if eq .Data.ScopeKind "system"}}selected{{end}}>One system</option>
+      </select></label>
+    <label class="field" data-show="scope_kind=tag">Tag<input name="scope_tag" value="{{if eq .Data.ScopeKind "tag"}}{{.Data.ScopeVal}}{{end}}" maxlength="32" placeholder="prod"></label>
+    <label class="field" data-show="scope_kind=system">System
+      <select name="scope_system">{{range .Data.Systems}}<option value="{{.ID}}" {{if and (eq $d.ScopeKind "system") (eq .ID $d.ScopeVal)}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+    <fieldset class="field span2"><legend>Send to</legend>
+      {{range .Data.Targets}}<label class="check"><input type="checkbox" name="targets" value="{{.ID}}" {{if call $d.Has $r.Targets .ID}}checked{{end}}> {{.Name}} <span class="muted small">({{.Kind}})</span></label>{{end}}
+    </fieldset>
+    <label class="check"><input type="checkbox" name="on_resolve" {{if $r.OnResolve}}checked{{end}}> Also notify when the alert is resolved</label>
+    <label class="field">Repeat while firing, every (hours, 0 = never)<input type="number" name="repeat_hours" min="0" max="168" value="{{$r.RepeatHours}}"></label>
+    <label class="check span2"><input type="checkbox" name="enabled" {{if $r.Enabled}}checked{{end}}> Enabled</label>
+  </div>
+  <p class="muted small">Rules with a tag or system only match alerts of systems; Catherium's own alerts (sealed, certificate, update) need a rule for all systems.</p>
+  <button class="btn primary">{{if .Data.New}}Add rule{{else}}Save{{end}}</button>
+</form>
+{{end}}

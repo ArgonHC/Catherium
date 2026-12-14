@@ -1,0 +1,135 @@
+{{define "alertrow"}}
+<tr>
+  <td><span class="badge {{health .Severity}}">{{.Severity}}</span></td>
+  <td>{{if .SystemID}}<a href="/systems/{{.SystemID}}">{{.SystemName}}</a>{{else}}<span class="muted">Catherium</span>{{end}}</td>
+  <td><strong>{{.Summary}}</strong>{{with .Detail}}<div class="muted small">{{.}}</div>{{end}}<div class="muted small mono">{{.Event}}</div></td>
+  <td class="small">{{datetime .Started}}<div class="muted">{{ago .Started}}</div></td>
+{{end}}
+{{define "content"}}
+<div class="page-head"><h1>Alerts &amp; notifications</h1></div>
+
+<section class="card flush" id="open">
+  <div class="section-head"><h2>Open alerts</h2></div>
+  {{if .Data.Open}}
+  <table class="data">
+    <thead><tr><th>Severity</th><th>System</th><th>Alert</th><th>Since</th><th class="right">Reminders</th></tr></thead>
+    <tbody>
+    {{range .Data.Open}}
+    {{template "alertrow" .}}
+      <td class="right">{{if .AckedBy}}<span class="badge">acknowledged by {{.AckedBy}}</span>{{else}}
+        <form method="post" action="/alerts/{{.ID}}/ack"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small" title="Stop repeat notifications for this alert">Acknowledge</button></form>{{end}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted empty">No open alerts. Everything looks fine.</p>{{end}}
+</section>
+
+<section class="card flush" id="targets">
+  <div class="section-head"><h2>Targets</h2>
+    <div class="btn-row">
+      <a class="btn small" href="/notifications/targets/new?kind=email">+ E-mail</a>
+      <a class="btn small" href="/notifications/targets/new?kind=webhook">+ Webhook</a>
+      <a class="btn small" href="/notifications/targets/new?kind=ntfy">+ ntfy</a>
+      <a class="btn small" href="/notifications/targets/new?kind=gotify">+ Gotify</a>
+    </div>
+  </div>
+  {{if .Data.Targets}}
+  <table class="data">
+    <thead><tr><th>Name</th><th>Kind</th><th>Destination</th><th>Last result</th><th class="right">Actions</th></tr></thead>
+    <tbody>
+    {{range .Data.Targets}}
+    <tr>
+      <td><strong>{{.Name}}</strong>{{if not .Enabled}} <span class="badge">disabled</span>{{end}}</td>
+      <td>{{.Kind}}</td>
+      <td class="small">{{if eq .Kind "email"}}{{.Config.To}} <span class="muted">via {{.Config.SMTPHost}}</span>{{else}}{{.Config.URL}}{{end}}</td>
+      <td class="small">{{if and .LastError (.LastErrorAt.After .LastOK)}}<span class="badge bad">failed</span> {{ago .LastErrorAt}}<div class="text-bad">{{.LastError}}</div>{{else if not .LastOK.IsZero}}<span class="badge ok">delivered</span> {{ago .LastOK}}{{else}}<span class="muted">never used</span>{{end}}</td>
+      <td class="right">
+        <div class="btn-row right">
+        <form method="post" action="/notifications/targets/{{.ID}}/test"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small">Send test</button></form>
+        <a class="btn small" href="/notifications/targets/{{.ID}}/edit">Edit</a>
+        <form method="post" action="/notifications/targets/{{.ID}}/delete" data-confirm="Remove the target {{.Name}}? It is also removed from all rules."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Remove</button></form>
+        </div>
+      </td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted empty">No targets yet. Add one, send a test message, then create a rule that uses it.</p>{{end}}
+</section>
+
+<section class="card flush" id="rules">
+  <div class="section-head"><h2>Rules</h2><a class="btn small primary" href="/notifications/rules/new">+ Rule</a></div>
+  {{if .Data.Rules}}
+  <table class="data">
+    <thead><tr><th>Name</th><th>Events</th><th>Systems</th><th>From severity</th><th>Targets</th><th>Resolved / repeat</th><th class="right">Actions</th></tr></thead>
+    <tbody>
+    {{range .Data.Rules}}
+    <tr>
+      <td><strong>{{.Name}}</strong>{{if not .Enabled}} <span class="badge">disabled</span>{{end}}</td>
+      <td class="small mono">{{join .Events ", "}}</td>
+      <td class="small">{{if eq .Scope ""}}all{{else if eq (slice .Scope 0 4) "tag:"}}tag <span class="tag">{{slice .Scope 4}}</span>{{else}}{{index $.Data.SystemNames (slice .Scope 7)}}{{end}}</td>
+      <td><span class="badge {{health .MinSeverity}}">{{.MinSeverity}}</span></td>
+      <td class="small">{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{index $.Data.TargetNames $t}}{{end}}</td>
+      <td class="small">{{if .OnResolve}}yes{{else}}no{{end}} / {{if .RepeatHours}}every {{.RepeatHours}} h{{else}}never{{end}}</td>
+      <td class="right"><div class="btn-row right">
+        <a class="btn small" href="/notifications/rules/{{.ID}}/edit">Edit</a>
+        <form method="post" action="/notifications/rules/{{.ID}}/delete" data-confirm="Remove the rule {{.Name}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Remove</button></form>
+      </div></td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted empty">No rules yet: alerts are shown here but not sent anywhere.</p>{{end}}
+</section>
+
+<form method="post" action="/notifications/thresholds" class="card" id="thresholds">
+  <h2>Thresholds</h2>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{with .Data.Thresholds}}
+  <p class="muted small">A value of 0 turns a check off. Hardware states (disks, RAID, pools, volumes, fans, power supplies) come from SNMP and always raise alerts.</p>
+  <div class="form-grid thresholds">
+    <label class="field">Unreachable after (minutes)<input type="number" name="down_minutes" min="1" max="1440" value="{{.DownMinutes}}"></label>
+    <label class="field">CPU busy (%) averaged over<div class="row"><input type="number" name="cpu_warn" min="0" max="100" step="any" value="{{.CPUWarn}}" aria-label="CPU warning percent"><input type="number" name="cpu_minutes" min="1" max="1440" value="{{.CPUMinutes}}" aria-label="minutes"> min</div></label>
+    <label class="field">Memory used (%): warning / critical<div class="row"><input type="number" name="mem_warn" min="0" max="100" step="any" value="{{.MemWarn}}" aria-label="memory warning"><input type="number" name="mem_crit" min="0" max="100" step="any" value="{{.MemCrit}}" aria-label="memory critical"></div></label>
+    <label class="field">File system / volume used (%): warning / critical<div class="row"><input type="number" name="disk_warn" min="0" max="100" step="any" value="{{.DiskWarn}}" aria-label="disk warning"><input type="number" name="disk_crit" min="0" max="100" step="any" value="{{.DiskCrit}}" aria-label="disk critical"></div></label>
+    <label class="field">Clock offset (s): warning / critical<div class="row"><input type="number" name="offset_warn" min="0" step="any" value="{{.OffsetWarn}}" aria-label="offset warning"><input type="number" name="offset_crit" min="0" step="any" value="{{.OffsetCrit}}" aria-label="offset critical"></div></label>
+    <label class="field">Disk temperature (°C): warning / critical<div class="row"><input type="number" name="disk_temp_warn" min="0" step="any" value="{{.DiskTempWarn}}" aria-label="disk temperature warning"><input type="number" name="disk_temp_crit" min="0" step="any" value="{{.DiskTempCrit}}" aria-label="disk temperature critical"></div></label>
+    <label class="field">Other temperatures (°C): warning / critical<div class="row"><input type="number" name="temp_warn" min="0" step="any" value="{{.TempWarn}}" aria-label="temperature warning"><input type="number" name="temp_crit" min="0" step="any" value="{{.TempCrit}}" aria-label="temperature critical"></div></label>
+    <label class="field">Warn before Catherium's certificate expires (days)<input type="number" name="cert_days" min="0" max="365" value="{{.CertDays}}"></label>
+  </div>
+  {{end}}
+  <button class="btn primary">Save thresholds</button>
+</form>
+
+<section class="card flush" id="history">
+  <div class="section-head"><h2>Resolved alerts</h2></div>
+  {{if .Data.Recent}}
+  <table class="data">
+    <thead><tr><th>Severity</th><th>System</th><th>Alert</th><th>Started</th><th class="right">Resolved</th></tr></thead>
+    <tbody>
+    {{range .Data.Recent}}
+    {{template "alertrow" .}}
+      <td class="right small">{{datetime .Resolved}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted empty">No resolved alerts yet.</p>{{end}}
+</section>
+
+<section class="card flush" id="deliveries">
+  <div class="section-head"><h2>Recent deliveries</h2></div>
+  {{if .Data.Deliveries}}
+  <table class="data">
+    <thead><tr><th>Time</th><th>Target</th><th>Message</th><th class="right">Result</th></tr></thead>
+    <tbody>
+    {{range .Data.Deliveries}}
+    <tr><td class="small">{{datetime .Time}}</td><td>{{.Target}}</td><td class="small">{{.Subject}}</td>
+      <td class="right small">{{if .OK}}<span class="badge ok">sent</span>{{else}}<span class="badge bad">failed</span><div class="text-bad">{{.Error}}</div>{{end}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted empty">Nothing sent yet.</p>{{end}}
+</section>
+{{end}}

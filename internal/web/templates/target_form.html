@@ -1,0 +1,44 @@
+{{define "content"}}
+<div class="page-head"><h1>{{.Title}}</h1><a class="btn" href="/notifications#targets">Back</a></div>
+{{$in := .Data.In}}{{$edit := .Data.Target}}
+<form method="post" action="{{if $edit}}/notifications/targets/{{$edit.ID}}/edit{{else}}/notifications/targets{{end}}" class="card" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="form-grid">
+    <label class="field">Name<input name="name" value="{{$in.Name}}" required maxlength="64" placeholder="{{if eq $in.Kind "email"}}Admin mail{{else}}Phone{{end}}" autofocus></label>
+    <label class="field">Kind
+      {{if $edit}}<input value="{{$in.Kind}}" disabled><input type="hidden" name="kind" value="{{$in.Kind}}">
+      {{else}}<select name="kind">{{range .Data.Kinds}}<option {{if eq . $in.Kind}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+    </label>
+
+    <div class="span2 form-grid" data-show="kind=email">
+      <label class="field">SMTP server<input name="smtp_host" value="{{$in.Config.SMTPHost}}" maxlength="253" placeholder="mail.example.org"></label>
+      <label class="field">Security
+        <select name="smtp_security">
+          <option value="starttls" {{if eq $in.Config.SMTPSecurity "starttls"}}selected{{end}}>STARTTLS (port 587, recommended)</option>
+          <option value="tls" {{if eq $in.Config.SMTPSecurity "tls"}}selected{{end}}>TLS (port 465)</option>
+          <option value="none" {{if eq $in.Config.SMTPSecurity "none"}}selected{{end}}>None (local relay only, no login)</option>
+        </select></label>
+      <label class="field">Port <span class="muted small">(0 = default for the mode)</span><input type="number" name="smtp_port" min="0" max="65535" value="{{$in.Config.SMTPPort}}"></label>
+      <label class="field">User <span class="muted small">(optional)</span><input name="smtp_user" value="{{$in.Config.SMTPUser}}" maxlength="256" autocomplete="off"></label>
+      <label class="field">Password{{if $edit}} <span class="muted small">(empty keeps the stored one)</span>{{end}}<input type="password" name="smtp_pass" maxlength="512" autocomplete="new-password"></label>
+      <label class="field">Sender<input name="from" value="{{$in.Config.From}}" maxlength="256" placeholder="Catherium &lt;catherium@example.org&gt;"></label>
+      <label class="field span2">Recipients <span class="muted small">(comma-separated)</span><input name="to" value="{{$in.Config.To}}" maxlength="2000" placeholder="admin@example.org"></label>
+      <p class="span2 muted small">Catherium verifies the server's certificate and never sends a password without TLS.</p>
+    </div>
+
+    <div class="span2 form-grid" data-show="kind=webhook ntfy gotify">
+      <label class="field span2"><span data-show="kind=webhook">Webhook URL</span><span data-show="kind=ntfy">ntfy URL including the topic, e.g. https://ntfy.sh/my-homelab-alerts</span><span data-show="kind=gotify">Gotify server URL, e.g. https://gotify.example.org</span>
+        <input name="url" value="{{$in.Config.URL}}" maxlength="2000" placeholder="https://"></label>
+      <label class="field" data-show="kind=webhook">Format
+        <select name="format">{{range .Data.Formats}}<option {{if eq . $in.Config.Format}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label class="field" data-show="kind=webhook">Signing secret <span class="muted small">(optional{{if $edit}}; empty keeps the stored one{{end}})</span><input type="password" name="secret" maxlength="512" autocomplete="new-password"></label>
+      <label class="field" data-show="kind=ntfy gotify"><span data-show="kind=ntfy">Access token (optional)</span><span data-show="kind=gotify">Application token</span>{{if $edit}} <span class="muted small">(empty keeps the stored one)</span>{{end}}<input type="password" name="token" maxlength="512" autocomplete="new-password"></label>
+      <p class="span2 muted small" data-show="kind=webhook">The JSON format posts the alert as an object. With a signing secret, Catherium adds <code>X-Catherium-Timestamp</code> and <code>X-Catherium-Signature: sha256=HMAC(secret, timestamp + "." + body)</code>. Redirects are not followed.</p>
+      <p class="span2 muted small" data-show="kind=ntfy">Use a long, unguessable topic name on public servers, or an access token on your own ntfy server.</p>
+    </div>
+    <label class="check span2"><input type="checkbox" name="enabled" {{if $in.Enabled}}checked{{end}}> Enabled</label>
+  </div>
+  <p class="muted small">Secrets are encrypted with Catherium's app key, so notifications also work while Catherium is sealed.</p>
+  <button class="btn primary">{{if $edit}}Save{{else}}Add target{{end}}</button>
+</form>
+{{end}}

@@ -24,6 +24,8 @@ type Sample struct {
 	NetTx     *float64
 	Uptime    int64    // seconds
 	TimeOff   *float64 // seconds: system clock minus Catherium's clock
+	DiskRead  *float64 // bytes/s, all physical disks
+	DiskWrite *float64
 }
 
 // MemPct returns used memory in percent.
@@ -45,20 +47,20 @@ func pct(a, b int64) float64 {
 // SaveSample stores a sample.
 func (c *Core) SaveSample(s Sample) error {
 	_, err := c.DB.Exec(`INSERT OR REPLACE INTO metrics(system_id, ts, cpu, mem_used, mem_total, swap_used, swap_total, load1, load5, load15,
-		disk_used, disk_total, net_rx, net_tx, uptime, time_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		disk_used, disk_total, net_rx, net_tx, uptime, time_off, disk_read, disk_write) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		s.SystemID, s.Time.Unix(), s.CPU, s.MemUsed, s.MemTotal, s.SwapUsed, s.SwapTotal, s.Load1, s.Load5, s.Load15,
-		s.DiskUsed, s.DiskTotal, s.NetRx, s.NetTx, s.Uptime, s.TimeOff)
+		s.DiskUsed, s.DiskTotal, s.NetRx, s.NetTx, s.Uptime, s.TimeOff, s.DiskRead, s.DiskWrite)
 	return err
 }
 
-const sampleCols = `system_id, ts, cpu, mem_used, mem_total, swap_used, swap_total, load1, load5, load15, disk_used, disk_total, net_rx, net_tx, uptime, time_off`
+const sampleCols = `system_id, ts, cpu, mem_used, mem_total, swap_used, swap_total, load1, load5, load15, disk_used, disk_total, net_rx, net_tx, uptime, time_off, disk_read, disk_write`
 
 func scanSample(row interface{ Scan(...any) error }) (Sample, error) {
 	var s Sample
 	var ts int64
-	var cpu, rx, tx, off sql.NullFloat64
+	var cpu, rx, tx, off, dr, dw sql.NullFloat64
 	err := row.Scan(&s.SystemID, &ts, &cpu, &s.MemUsed, &s.MemTotal, &s.SwapUsed, &s.SwapTotal, &s.Load1, &s.Load5, &s.Load15,
-		&s.DiskUsed, &s.DiskTotal, &rx, &tx, &s.Uptime, &off)
+		&s.DiskUsed, &s.DiskTotal, &rx, &tx, &s.Uptime, &off, &dr, &dw)
 	s.Time = time.Unix(ts, 0)
 	f := func(n sql.NullFloat64) *float64 {
 		if !n.Valid {
@@ -68,6 +70,7 @@ func scanSample(row interface{ Scan(...any) error }) (Sample, error) {
 		return &v
 	}
 	s.CPU, s.NetRx, s.NetTx, s.TimeOff = f(cpu), f(rx), f(tx), f(off)
+	s.DiskRead, s.DiskWrite = f(dr), f(dw)
 	return s, err
 }
 
@@ -107,8 +110,13 @@ func (c *Core) Samples(systemID string, since time.Time) ([]Sample, error) {
 	return out, rows.Err()
 }
 
-// PruneSamples deletes samples older than the retention period.
+// PruneSamples deletes raw samples and series older than the retention
+// period. Rollups are pruned by Rollup.
 func (c *Core) PruneSamples(retain time.Duration) error {
-	_, err := c.DB.Exec(`DELETE FROM metrics WHERE ts < ?`, time.Now().Add(-retain).Unix())
+	cut := time.Now().Add(-retain).Unix()
+	if _, err := c.DB.Exec(`DELETE FROM metrics WHERE ts < ?`, cut); err != nil {
+		return err
+	}
+	_, err := c.DB.Exec(`DELETE FROM series WHERE ts < ?`, cut)
 	return err
 }

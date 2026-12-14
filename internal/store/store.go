@@ -212,4 +212,102 @@ CREATE TABLE metrics (
 	PRIMARY KEY (system_id, ts)
 ) STRICT, WITHOUT ROWID;
 `,
+	// 2: monitoring, SNMP and notifications (v0.2)
+	`
+ALTER TABLE metrics ADD COLUMN disk_read REAL;
+ALTER TABLE metrics ADD COLUMN disk_write REAL;
+
+ALTER TABLE systems ADD COLUMN ssh_enabled  INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE systems ADD COLUMN snmp_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE systems ADD COLUMN snmp_port    INTEGER NOT NULL DEFAULT 161;
+ALTER TABLE systems ADD COLUMN snmp_secret  BLOB;
+ALTER TABLE systems ADD COLUMN snmp_data    TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE systems ADD COLUMN snmp_at      INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE systems ADD COLUMN snmp_error   TEXT NOT NULL DEFAULT '';
+
+-- Per-object time series: network interfaces (a = rx, b = tx bytes/s),
+-- block devices (a = read, b = write bytes/s, c = busy %), temperatures
+-- (a = degrees Celsius), fans (a = rpm), volumes (a = used %).
+CREATE TABLE series (
+	system_id TEXT NOT NULL REFERENCES systems(id) ON DELETE CASCADE,
+	kind      TEXT NOT NULL,
+	name      TEXT NOT NULL,
+	ts        INTEGER NOT NULL,
+	a         REAL,
+	b         REAL,
+	c         REAL,
+	PRIMARY KEY (system_id, kind, name, ts)
+) STRICT, WITHOUT ROWID;
+
+-- Aggregates of metrics and series: res = 300 (5 minutes) or 3600 (1 hour).
+-- For metrics, kind is "sys" and name the metric (cpu, mem, swap, load,
+-- disk, net, io, timeoff).
+CREATE TABLE rollups (
+	system_id TEXT NOT NULL REFERENCES systems(id) ON DELETE CASCADE,
+	res       INTEGER NOT NULL,
+	kind      TEXT NOT NULL,
+	name      TEXT NOT NULL,
+	bucket    INTEGER NOT NULL,
+	n         INTEGER NOT NULL,
+	a_avg     REAL, a_max REAL,
+	b_avg     REAL, b_max REAL,
+	c_avg     REAL, c_max REAL,
+	PRIMARY KEY (system_id, res, kind, name, bucket)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE notify_targets (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	kind       TEXT NOT NULL,
+	config     BLOB NOT NULL,
+	enabled    INTEGER NOT NULL DEFAULT 1,
+	last_ok    INTEGER NOT NULL DEFAULT 0,
+	last_error TEXT NOT NULL DEFAULT '',
+	last_error_at INTEGER NOT NULL DEFAULT 0,
+	created    INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE notify_rules (
+	id           TEXT PRIMARY KEY,
+	name         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	enabled      INTEGER NOT NULL DEFAULT 1,
+	events       TEXT NOT NULL,
+	scope        TEXT NOT NULL DEFAULT '',
+	min_severity TEXT NOT NULL DEFAULT 'warning',
+	targets      TEXT NOT NULL,
+	on_resolve   INTEGER NOT NULL DEFAULT 1,
+	repeat_hours INTEGER NOT NULL DEFAULT 0,
+	created      INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE alerts (
+	id         INTEGER PRIMARY KEY,
+	system_id  TEXT NOT NULL DEFAULT '',
+	event      TEXT NOT NULL,
+	key        TEXT NOT NULL,
+	severity   TEXT NOT NULL,
+	state      TEXT NOT NULL,
+	summary    TEXT NOT NULL,
+	detail     TEXT NOT NULL DEFAULT '',
+	started    INTEGER NOT NULL,
+	updated    INTEGER NOT NULL,
+	resolved   INTEGER NOT NULL DEFAULT 0,
+	notified   INTEGER NOT NULL DEFAULT 0,
+	acked_by   TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE UNIQUE INDEX alerts_open ON alerts(system_id, event, key) WHERE state = 'firing';
+CREATE INDEX alerts_started ON alerts(started);
+
+CREATE TABLE notify_log (
+	id        INTEGER PRIMARY KEY,
+	ts        INTEGER NOT NULL,
+	target_id TEXT NOT NULL,
+	rule_id   TEXT NOT NULL DEFAULT '',
+	alert_id  INTEGER NOT NULL DEFAULT 0,
+	subject   TEXT NOT NULL,
+	ok        INTEGER NOT NULL,
+	error     TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX notify_log_ts ON notify_log(ts);
+`,
 }

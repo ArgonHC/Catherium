@@ -22,7 +22,7 @@ func TestEndToEnd(t *testing.T) {
 	host, portS, _ := net.SplitHostPort(srv.Addr)
 	port, _ := strconv.Atoi(portS)
 	a := core.SystemActor
-	sys, err := c.CreateSystem(a, core.SystemInput{Name: "local", Address: host, Port: port, Username: "catherium", AuthMethod: core.AuthCatheriumKey, Enabled: true})
+	sys, err := c.CreateSystem(a, core.SystemInput{Name: "local", Address: host, Port: port, Username: "catherium", AuthMethod: core.AuthCatheriumKey, Enabled: true, SSHEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestPasswordAuthAndSealed(t *testing.T) {
 	host, portS, _ := net.SplitHostPort(srv.Addr)
 	port, _ := strconv.Atoi(portS)
 	a := core.SystemActor
-	sys, err := c.CreateSystem(a, core.SystemInput{Name: "pw", Address: host, Port: port, Username: "root", AuthMethod: core.AuthPassword, Secret: "s3cret-pass", Enabled: true})
+	sys, err := c.CreateSystem(a, core.SystemInput{Name: "pw", Address: host, Port: port, Username: "root", AuthMethod: core.AuthPassword, Secret: "s3cret-pass", Enabled: true, SSHEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}

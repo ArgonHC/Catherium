@@ -4,7 +4,38 @@ All notable changes are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0 minor versions may
 change behaviour.
 
-## v0.1.0 — unreleased
+## v0.2.0 — unreleased
+
+Monitoring, SNMP and alerts.
+
+### Added
+- Metric history with automatic aggregation: raw samples (48 h), 5-minute
+  rollups (30 days) and hourly rollups (400 days) with average and maximum;
+  new `[collect]` settings `history_5m`, `history_1h` and `snmp_timeout`.
+- Graphs with time ranges from 1 hour to 1 year, legend with last, average
+  and maximum, crosshair tooltip; graphs per network interface and VLAN,
+  per disk (read/write/busy), volume usage, temperatures and fans.
+- Disk I/O collected from `/proc/diskstats` (whole disks and md devices).
+- SNMP v2c and v3 (SHA, SHA-256, SHA-512 / AES, AES-256, DES for old firmware) polling: system
+  group, IF-MIB with 64-bit counters, HOST-RESOURCES, UCD load and
+  lm-sensors, and the QNAP NAS-MIB (disks, SMART, RAID, pools, volumes,
+  fans, power supplies, temperatures). SNMP-only systems are supported.
+- Alert evaluation after every poll and once a minute with thresholds that
+  can be changed in the web UI; alerts open, escalate and resolve
+  automatically and can be acknowledged.
+- Notification center: e-mail, webhook (JSON, Slack, Discord; optional
+  HMAC-SHA256 signature), ntfy and Gotify targets; rules by event family,
+  severity and system or tag; resolve messages, reminders, test messages
+  and a delivery log.
+- Open alerts in the navigation and on the system page.
+
+### Changed
+- SNMP credentials and notification target secrets are encrypted with the
+  app key: SNMP monitoring and notifications work while Catherium is
+  sealed. SSH secrets stay under the master key.
+- Hidden form sections are now really hidden (missing `[hidden]` rule).
+
+## v0.1.0 — 2026-12-10
 
 First release: the foundation.
 

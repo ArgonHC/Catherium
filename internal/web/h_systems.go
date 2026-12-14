@@ -13,6 +13,7 @@ import (
 
 	"github.com/ArgonHC/Catherium/internal/core"
 	"github.com/ArgonHC/Catherium/internal/onboard"
+	"github.com/ArgonHC/Catherium/internal/snmp"
 	"github.com/ArgonHC/Catherium/internal/store"
 )
 
@@ -29,11 +30,11 @@ func (s *Server) status(sys core.System, sm core.Sample, has bool) (string, stri
 	switch {
 	case !sys.Enabled:
 		return "disabled", "Disabled"
-	case sys.HostKeyStatus == core.HostKeyChanged:
+	case sys.SSHEnabled && sys.HostKeyStatus == core.HostKeyChanged:
 		return "changed", "Host key changed"
-	case sys.HostKeyStatus != core.HostKeyTrusted:
+	case sys.SSHEnabled && sys.HostKeyStatus != core.HostKeyTrusted && sys.SNMPVersion == "":
 		return "hostkey", "Confirm host key"
-	case !s.Core.Keys.Unsealed():
+	case sys.SSHEnabled && !s.Core.Keys.Unsealed() && sys.SNMPVersion == "":
 		return "sealed", "Sealed"
 	case sys.LastError != "" && sys.LastErrorAt.After(sys.LastSeen):
 		return "down", "Unreachable"
@@ -170,8 +171,9 @@ func (s *Server) loadSystem(w http.ResponseWriter, r *http.Request) (core.System
 }
 
 func (s *Server) systemNew(w http.ResponseWriter, r *http.Request) {
-	in := core.SystemInput{Port: 22, Username: s.Core.Settings().ServiceUser, AuthMethod: core.AuthCatheriumKey, Enabled: true}
-	s.render(w, r, "system_form", "Add system", "systems", map[string]any{"In": in, "New": true})
+	in := core.SystemInput{Port: 22, Username: s.Core.Settings().ServiceUser, AuthMethod: core.AuthCatheriumKey, Enabled: true, SSHEnabled: true, SNMPPort: 161}
+	in.SNMP.AuthProto, in.SNMP.PrivProto = "SHA-256", "AES"
+	s.render(w, r, "system_form", "Add system", "systems", formData(in, nil))
 }
 
 func formInput(r *http.Request) core.SystemInput {
@@ -180,20 +182,42 @@ func formInput(r *http.Request) core.SystemInput {
 	if r.PostFormValue("auth") == core.AuthPrivateKey {
 		secret = r.PostFormValue("secret_key")
 	}
+	snmpPort, _ := strconv.Atoi(strings.TrimSpace(r.PostFormValue("snmp_port")))
 	return core.SystemInput{
 		Name: r.PostFormValue("name"), Address: r.PostFormValue("address"), Port: port, Username: r.PostFormValue("username"),
 		AuthMethod: r.PostFormValue("auth"), Secret: secret, KeyPass: r.PostFormValue("key_pass"),
 		Tags: r.PostFormValue("tags"), Notes: r.PostFormValue("notes"), Enabled: r.PostFormValue("enabled") == "on",
+		SSHEnabled: r.PostFormValue("ssh_enabled") == "on", SNMPVersion: r.PostFormValue("snmp_version"), SNMPPort: snmpPort,
+		SNMP: snmp.Config{Community: r.PostFormValue("snmp_community"), User: strings.TrimSpace(r.PostFormValue("snmp_user")),
+			AuthProto: r.PostFormValue("snmp_auth_proto"), AuthPass: r.PostFormValue("snmp_auth_pass"),
+			PrivProto: r.PostFormValue("snmp_priv_proto"), PrivPass: r.PostFormValue("snmp_priv_pass")},
 	}
+}
+
+func formData(in core.SystemInput, sys *core.System) map[string]any {
+	in.Secret, in.KeyPass = "", ""
+	in.SNMP.Community, in.SNMP.AuthPass, in.SNMP.PrivPass = "", "", ""
+	m := map[string]any{"In": in, "AuthProtos": snmp.AuthProtocols, "PrivProtos": snmp.PrivProtocols}
+	if sys == nil {
+		m["New"] = true
+	} else {
+		m["Sys"] = *sys
+	}
+	return m
 }
 
 func (s *Server) systemCreate(w http.ResponseWriter, r *http.Request) {
 	in := formInput(r)
 	sys, err := s.Core.CreateSystem(s.actor(r), in)
 	if err != nil {
-		in.Secret, in.KeyPass = "", ""
 		s.flashErr(r, err)
-		s.render(w, r, "system_form", "Add system", "systems", map[string]any{"In": in, "New": true})
+		s.render(w, r, "system_form", "Add system", "systems", formData(in, nil))
+		return
+	}
+	if !sys.SSHEnabled {
+		go s.Collector.PollSNMP(context.WithoutCancel(r.Context()), sys)
+		s.flash(r, "System added. The first SNMP poll runs now.", false)
+		http.Redirect(w, r, "/systems/"+sys.ID, http.StatusSeeOther)
 		return
 	}
 	if sys.AuthMethod == core.AuthCatheriumKey {
@@ -211,8 +235,18 @@ func (s *Server) systemEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := core.SystemInput{Name: sys.Name, Address: sys.Address, Port: sys.Port, Username: sys.Username, AuthMethod: sys.AuthMethod,
-		Tags: strings.Join(sys.Tags, ", "), Notes: sys.Notes, Enabled: sys.Enabled}
-	s.render(w, r, "system_form", "Edit "+sys.Name, "systems", map[string]any{"In": in, "Sys": sys})
+		Tags: strings.Join(sys.Tags, ", "), Notes: sys.Notes, Enabled: sys.Enabled, SSHEnabled: sys.SSHEnabled,
+		SNMPVersion: sys.SNMPVersion, SNMPPort: sys.SNMPPort}
+	in.SNMP.AuthProto, in.SNMP.PrivProto = "SHA-256", "AES"
+	if in.AuthMethod == core.AuthNone {
+		in.AuthMethod = core.AuthCatheriumKey
+	}
+	if sys.SNMPVersion != "" {
+		if cfg, err := s.Core.SNMPConfig(sys); err == nil {
+			in.SNMP.User, in.SNMP.AuthProto, in.SNMP.PrivProto = cfg.User, cfg.AuthProto, cfg.PrivProto
+		}
+	}
+	s.render(w, r, "system_form", "Edit "+sys.Name, "systems", formData(in, &sys))
 }
 
 func (s *Server) systemUpdate(w http.ResponseWriter, r *http.Request) {
@@ -222,9 +256,8 @@ func (s *Server) systemUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	in := formInput(r)
 	if err := s.Core.UpdateSystem(s.actor(r), sys.ID, in); err != nil {
-		in.Secret, in.KeyPass = "", ""
 		s.flashErr(r, err)
-		s.render(w, r, "system_form", "Edit "+sys.Name, "systems", map[string]any{"In": in, "Sys": sys})
+		s.render(w, r, "system_form", "Edit "+sys.Name, "systems", formData(in, &sys))
 		return
 	}
 	s.Pool.Drop(sys.ID)
@@ -255,29 +288,119 @@ func (s *Server) systemDelete(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+// graphRanges are the selectable periods of the detail view.
+var graphRanges = []struct {
+	Key   string
+	Label string
+	D     time.Duration
+}{
+	{"1h", "1 hour", time.Hour}, {"6h", "6 hours", 6 * time.Hour}, {"24h", "24 hours", 24 * time.Hour},
+	{"7d", "7 days", 7 * 24 * time.Hour}, {"30d", "30 days", 30 * 24 * time.Hour}, {"1y", "1 year", 365 * 24 * time.Hour},
+}
+
+type chartGroup struct {
+	Title  string
+	Small  bool
+	Charts []template.HTML
+}
+
 func (s *Server) systemDetail(w http.ResponseWriter, r *http.Request) {
 	sys, ok := s.loadSystem(w, r)
 	if !ok {
 		return
 	}
-	samples, _ := s.Core.Samples(sys.ID, time.Now().Add(-2*time.Hour))
-	var last core.Sample
-	has := len(samples) > 0
-	if has {
-		last = samples[len(samples)-1]
+	rng := graphRanges[2]
+	for _, g := range graphRanges {
+		if g.Key == r.URL.Query().Get("range") {
+			rng = g
+		}
 	}
+	latest, _ := s.Core.LatestSamples()
+	last, has := latest[sys.ID]
 	st, label := s.status(sys, last, has)
-	cpu := make([]float64, 0, len(samples))
-	mem := make([]float64, 0, len(samples))
-	for _, x := range samples {
-		cpu = append(cpu, deref(x.CPU))
-		mem = append(mem, x.MemPct())
-	}
+	groups := s.systemCharts(sys, rng.D)
+	alerts, _ := s.Core.OpenAlerts(sys.ID)
 	s.render(w, r, "system", sys.Name, "systems", map[string]any{
-		"Sys": sys, "Last": last, "Has": has, "Status": st, "Label": label,
-		"CPUSpark": sparkline(cpu, 100), "MemSpark": sparkline(mem, 100),
-		"Samples": len(samples),
+		"Alerts": alerts,
+		"Sys":    sys, "Last": last, "Has": has, "Status": st, "Label": label,
+		"Ranges": graphRanges, "Range": rng.Key, "Groups": groups,
 	})
+}
+
+func (s *Server) history() core.History {
+	if s.Collector != nil {
+		return s.Collector.History
+	}
+	return core.History{Raw: s.Cfg.Collect.MetricsRetain.Duration, FiveMin: s.Cfg.Collect.History5m.Duration, Hour: s.Cfg.Collect.History1h.Duration}
+}
+
+const chartPoints = 240
+
+// systemCharts renders the graphs of one system for the period d.
+func (s *Server) systemCharts(sys core.System, d time.Duration) []chartGroup {
+	to := time.Now()
+	from := to.Add(-d)
+	h := s.history()
+	one := func(kind, name, title, unit string, maxV float64, series ...string) (template.HTML, bool) {
+		pts, err := s.Core.Graph(h, sys.ID, kind, name, from, to, chartPoints)
+		if err != nil || len(pts) == 0 {
+			return "", false
+		}
+		times, ser := fromPoints(pts, series...)
+		return renderChart(chartSpec{Title: title, Unit: unit, Max: maxV, Times: times, Series: ser, From: from, To: to}), true
+	}
+	var groups []chartGroup
+	main := chartGroup{Title: "System"}
+	for _, c := range []struct {
+		name, title, unit string
+		max               float64
+		series            []string
+	}{
+		{"cpu", "CPU", "pct", 100, []string{"CPU busy"}},
+		{"mem", "Memory", "pct", 100, []string{"Memory", "Swap"}},
+		{"load", "Load average", "load", 0, []string{"1 min", "5 min", "15 min"}},
+		{"net", "Network (all interfaces)", "bps", 0, []string{"Received", "Sent"}},
+		{"io", "Disk I/O (all disks)", "bps", 0, []string{"Read", "Written"}},
+		{"disk", "Root file system used", "pct", 100, []string{"Used"}},
+		{"timeoff", "Clock offset", "s", 0, []string{"Offset"}},
+	} {
+		if html, ok := one(core.SeriesSys, c.name, c.title, c.unit, c.max, c.series...); ok && !allEmpty(html) {
+			main.Charts = append(main.Charts, html)
+		}
+	}
+	if len(main.Charts) > 0 {
+		groups = append(groups, main)
+	}
+	for _, g := range []struct {
+		kind, title, unit, prefix string
+		max                       float64
+		small                     bool
+		series                    []string
+	}{
+		{core.SeriesNet, "Network interfaces and VLANs", "bps", "", 0, false, []string{"Received", "Sent"}},
+		{core.SeriesDisk, "Disks", "bps", "", 0, false, []string{"Read", "Written"}},
+		{core.SeriesVol, "Volumes", "pct", "", 100, true, []string{"Used"}},
+		{core.SeriesTemp, "Temperatures", "c", "", 0, true, []string{"Temperature"}},
+		{core.SeriesFan, "Fans", "rpm", "", 0, true, []string{"Speed"}},
+	} {
+		names, _ := s.Core.SeriesNames(sys.ID, g.kind, from)
+		grp := chartGroup{Title: g.title, Small: g.small}
+		for _, n := range names {
+			if html, ok := one(g.kind, n, n, g.unit, g.max, g.series...); ok {
+				grp.Charts = append(grp.Charts, html)
+			}
+		}
+		if len(grp.Charts) > 0 {
+			groups = append(groups, grp)
+		}
+	}
+	return groups
+}
+
+// allEmpty reports whether a chart has no values at all (e.g. disk I/O
+// before the first two polls).
+func allEmpty(h template.HTML) bool {
+	return strings.Contains(string(h), `"v":[null`) && !strings.Contains(string(h), "<polyline") && !strings.Contains(string(h), "<circle")
 }
 
 func (s *Server) systemSetup(w http.ResponseWriter, r *http.Request) {
@@ -375,18 +498,3 @@ func (s *Server) pollNow(ctx context.Context, sys core.System) (string, error) {
 }
 
 // sparkline renders values (0..maxV) as a small inline SVG.
-func sparkline(vals []float64, maxV float64) template.HTML {
-	if len(vals) < 2 {
-		return ""
-	}
-	const w, h = 240.0, 40.0
-	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="spark" viewBox="0 0 %.0f %.0f" preserveAspectRatio="none" role="img" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="`, w, h)
-	for i, v := range vals {
-		x := float64(i) * w / float64(len(vals)-1)
-		y := h - min(max(v, 0), maxV)/maxV*(h-2) - 1
-		fmt.Fprintf(&b, "%.1f,%.1f ", x, y)
-	}
-	b.WriteString(`"/></svg>`)
-	return template.HTML(b.String())
-}

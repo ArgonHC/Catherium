@@ -194,6 +194,27 @@ See [SYSTEMS.md](SYSTEMS.md) for details per platform. In short:
 4. Catherium collects facts (OS, interfaces, DNS, NTP, file systems) and
    then metrics every 30 seconds.
 
+For a NAS or a switch you can additionally (or only) enable **SNMP** in
+the system form; see [SYSTEMS.md](SYSTEMS.md#snmp-on-the-qnap).
+
+### Alerts and notifications
+
+Catherium raises alerts on its own (*Alerts* in the navigation), but sends
+them nowhere until you set it up:
+
+1. *Alerts › Targets*: add an **e-mail** target (SMTP server, STARTTLS or
+   TLS, optional login, sender, recipients), a **webhook**, an **ntfy**
+   topic or a **Gotify** server, then click **Send test**.
+2. *Alerts › Rules*: add a rule, for example "all events from *warning*
+   to my phone", or "hardware events of systems tagged `nas` to e-mail".
+   Optionally also send a message when an alert is resolved and repeat
+   messages every few hours while it is still firing.
+3. *Alerts › Thresholds*: adjust when CPU, memory, disk, clock offset and
+   temperature alerts fire.
+
+Notifications are sent while Catherium is sealed as well, including the
+alert that it is sealed (after 10 minutes).
+
 ---
 
 ## 7. Users
@@ -308,6 +329,9 @@ sudo systemctl start catherium
 |---|---|---|
 | 8443/tcp | inbound | web UI (HTTPS) |
 | 22/tcp (or custom) | outbound | SSH to managed systems |
+| 161/udp | outbound | SNMP to systems with SNMP enabled |
+| 587, 465 or 25/tcp | outbound | SMTP for e-mail targets |
+| 80/443/tcp | outbound | webhook, ntfy and Gotify targets |
 | 443/tcp | outbound | `api.github.com` for the release check (optional) |
 
 ### Commands

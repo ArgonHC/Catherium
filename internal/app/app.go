@@ -22,6 +22,8 @@ import (
 	"github.com/ArgonHC/Catherium/internal/collect"
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
+	"github.com/ArgonHC/Catherium/internal/monitor"
+	"github.com/ArgonHC/Catherium/internal/notify"
 	"github.com/ArgonHC/Catherium/internal/selfupdate"
 	"github.com/ArgonHC/Catherium/internal/sshx"
 	"github.com/ArgonHC/Catherium/internal/store"
@@ -165,12 +167,23 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	pool := sshx.New(c, cfg.Collect.ConnectTimeout.Duration, cfg.Collect.CommandTimeout.Duration)
 	coll := collect.New(c, pool, log, cfg.Collect.MetricsInterval.Duration, cfg.Collect.FactsInterval.Duration,
 		cfg.Collect.Workers, cfg.Collect.MetricsRetain.Duration)
+	coll.SNMPTimeout = cfg.Collect.SNMPTimeout.Duration
+	coll.History = core.History{Raw: cfg.Collect.MetricsRetain.Duration, FiveMin: cfg.Collect.History5m.Duration, Hour: cfg.Collect.History1h.Duration}
 	upd := selfupdate.New(cfg.Updates.Repo, buildinfo.Version, cfg.Updates.Check)
+	mon := monitor.New(c, notify.NewSender(cfg.Host()), log, cfg.Server.BaseURL)
+	mon.CertExpiry = func() time.Time { return tlsMgr.Info().NotAfter }
+	mon.UpdateAvailable = func() string {
+		if st := upd.Status(); st.Available {
+			return st.Latest.Tag
+		}
+		return ""
+	}
+	coll.OnRound = mon.Trigger
 	ws, err := web.New(c, cfg, log)
 	if err != nil {
 		return err
 	}
-	ws.Pool, ws.Collector, ws.TLS, ws.Updates = pool, coll, tlsMgr, upd
+	ws.Pool, ws.Collector, ws.TLS, ws.Updates, ws.Monitor = pool, coll, tlsMgr, upd, mon
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -204,6 +217,8 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	sdNotify("READY=1")
 
 	go coll.Run(ctx)
+	monDone := make(chan struct{})
+	go func() { mon.Run(ctx); close(monDone) }()
 	go maintenance(ctx, ws, upd, log)
 
 	select {
@@ -217,6 +232,11 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	sctx, scancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer scancel()
 	srv.Shutdown(sctx)
+	cancel()
+	select {
+	case <-monDone:
+	case <-sctx.Done():
+	}
 	pool.CloseAll()
 	c.Keys.Seal()
 	return nil

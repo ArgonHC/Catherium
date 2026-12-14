@@ -2,17 +2,29 @@
 {{$s := .Data.Sys}}{{$f := $s.Facts}}{{$l := .Data.Last}}
 <div class="page-head">
   <div><h1><span class="dot {{.Data.Status}}"></span>{{$s.Name}}</h1>
-  <span class="muted">{{.Data.Label}} · {{$s.Target}} · last contact {{ago $s.LastSeen}}</span></div>
+  <span class="muted">{{.Data.Label}} · {{if $s.SSHEnabled}}{{$s.Target}}{{else}}{{$s.Address}}{{end}}{{with $s.SNMPVersion}} · SNMP v{{.}}{{end}} · last contact {{ago $s.LastSeen}}</span></div>
   <div class="btn-row">
     <form method="post" action="/systems/{{$s.ID}}/refresh"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">Refresh now</button></form>
-    <a class="btn" href="/systems/{{$s.ID}}/setup">Setup command</a>
+    {{if $s.SSHEnabled}}<a class="btn" href="/systems/{{$s.ID}}/setup">Setup command</a>{{end}}
     <a class="btn" href="/systems/{{$s.ID}}/edit">Edit</a>
   </div>
 </div>
 
 {{if and $s.LastError (gt $s.LastErrorAt.Unix $s.LastSeen.Unix)}}<div class="flash bad"><strong>Last error ({{datetime $s.LastErrorAt}}):</strong> {{$s.LastError}}</div>{{end}}
 
-{{if ne $s.HostKeyStatus "trusted"}}
+{{with $s.SNMPError}}<div class="flash bad"><strong>SNMP:</strong> {{.}}</div>{{end}}
+
+{{with .Data.Alerts}}
+<section class="card" id="alerts">
+  <h2>Open alerts</h2>
+  <ul class="alert-list">
+  {{range .}}<li><span class="badge {{health .Severity}}">{{.Severity}}</span> <span><strong>{{.Summary}}</strong>{{with .Detail}} <span class="muted small">{{.}}</span>{{end}} <span class="muted small">since {{ago .Started}}</span></span></li>{{end}}
+  </ul>
+  <p class="small"><a href="/notifications">All alerts and notification rules</a></p>
+</section>
+{{end}}
+
+{{if and $s.SSHEnabled (ne $s.HostKeyStatus "trusted")}}
 <section class="card highlight" id="hostkey">
   {{if eq $s.HostKeyStatus "changed"}}
   <h2 class="text-bad">The host key changed</h2>
@@ -41,15 +53,27 @@
 
 {{if .Data.Has}}
 <div class="kpis">
-  <div class="kpi"><div class="label">CPU</div><div class="value">{{pctp $l.CPU}}</div>{{.Data.CPUSpark}}</div>
-  <div class="kpi"><div class="label">Memory</div><div class="value">{{pct $l.MemPct}}</div><div class="muted small">{{bytes $l.MemUsed}} of {{bytes $l.MemTotal}}{{if $l.SwapTotal}} · swap {{pct $l.SwapPct}}{{end}}</div>{{.Data.MemSpark}}</div>
+  <div class="kpi"><div class="label">CPU</div><div class="value">{{pctp $l.CPU}}</div></div>
+  <div class="kpi"><div class="label">Memory</div><div class="value">{{pct $l.MemPct}}</div><div class="muted small">{{bytes $l.MemUsed}} of {{bytes $l.MemTotal}}{{if $l.SwapTotal}} · swap {{pct $l.SwapPct}}{{end}}</div></div>
   <div class="kpi"><div class="label">Load (1/5/15 min)</div><div class="value">{{fmtf $l.Load1}}</div><div class="muted small">{{fmtf $l.Load5}} · {{fmtf $l.Load15}}{{with $f.CPUs}} · {{.}} CPUs{{end}}</div></div>
   <div class="kpi"><div class="label">Network</div><div class="value small">{{rate $l.NetRx}} ↓</div><div class="muted small">{{rate $l.NetTx}} ↑</div></div>
+  {{if $l.DiskRead}}<div class="kpi"><div class="label">Disk I/O</div><div class="value small">{{rate $l.DiskRead}} read</div><div class="muted small">{{rate $l.DiskWrite}} written</div></div>{{end}}
   <div class="kpi"><div class="label">Clock offset</div><div class="value"><span class="badge {{offClass $l.TimeOff}}">{{offset $l.TimeOff}}</span></div><div class="muted small">NTP synchronised: {{with $f.NTPSynced}}{{.}}{{else}}unknown{{end}}</div></div>
   <div class="kpi"><div class="label">Uptime</div><div class="value">{{uptime $l.Uptime}}</div></div>
 </div>
-<p class="muted tiny">Sparklines: last 2 hours ({{.Data.Samples}} samples). Long-term graphs follow in Catherium 0.2.</p>
 {{end}}
+
+<section class="card" id="graphs">
+  <div class="section-head"><h2>Graphs</h2>
+    <nav class="seg" aria-label="Period">{{range .Data.Ranges}}<a href="?range={{.Key}}#graphs" class="{{if eq .Key $.Data.Range}}active{{end}}">{{.Label}}</a>{{end}}</nav>
+  </div>
+  {{range .Data.Groups}}
+  <h3>{{.Title}}</h3>
+  <div class="charts{{if .Small}} small{{end}}">{{range .Charts}}{{.}}{{end}}</div>
+  {{else}}<p class="muted empty">No measurements in this period yet.</p>{{end}}
+</section>
+
+{{with $s.SNMPData}}{{template "snmp" .}}{{end}}
 
 <div class="grid two">
   <section class="card">
@@ -74,7 +98,7 @@
       <dt>Reverse DNS</dt><dd>{{range $f.ReverseDNS}}<div class="small mono">{{.}}</div>{{else}}—{{end}}</dd>
       <dt>NTP servers</dt><dd>{{with $f.NTPServers}}{{join . ", "}}{{else}}—{{end}}</dd>
       <dt>Default route</dt><dd>{{with $f.DefaultRoute}}{{.}}{{else}}—{{end}}</dd>
-      <dt>Host key</dt><dd class="fp small">{{with $s.HostKeyFingerprint}}{{.}}{{else}}not trusted yet{{end}}</dd>
+      {{if $s.SSHEnabled}}<dt>Host key</dt><dd class="fp small">{{with $s.HostKeyFingerprint}}{{.}}{{else}}not trusted yet{{end}}</dd>{{end}}
     </dl>
   </section>
 </div>
@@ -98,4 +122,46 @@
 </section>
 
 {{with $s.Notes}}<section class="card"><h2>Notes</h2><p class="wrap">{{.}}</p></section>{{end}}
+{{end}}
+
+{{define "snmp"}}
+<section class="card">
+  <h2>SNMP{{with .Model}}: {{.}}{{end}}</h2>
+  <dl class="kv">
+    <dt>Description</dt><dd>{{with .SysDescr}}{{.}}{{else}}—{{end}}</dd>
+    <dt>Name</dt><dd>{{with .SysName}}{{.}}{{else}}—{{end}}{{with .SysLocation}} · {{.}}{{end}}</dd>
+    <dt>Uptime</dt><dd>{{uptime .Uptime}}</dd>
+    <dt>Polled</dt><dd>{{datetime .Time}}</dd>
+  </dl>
+</section>
+{{if or .Disks .RAIDs .Pools .Volumes}}
+<div class="grid two">
+  {{if .Disks}}<section class="card flush"><h2 class="pad">Disks</h2>
+  <table class="data compact"><thead><tr><th>Slot</th><th>Model</th><th>Health</th><th class="num">Temp.</th><th class="num">Capacity</th></tr></thead><tbody>
+  {{range .Disks}}<tr><td>{{.Slot}}{{if .Spare}} <span class="badge neutral">spare</span>{{end}}</td><td class="small">{{.Model}}</td><td><span class="badge {{health .Status}}">{{with .Smart}}{{.}}{{else}}{{.Status}}{{end}}</span></td><td class="num">{{if .Celsius}}{{printf "%.0f" .Celsius}} °C{{end}}</td><td class="num">{{if .Capacity}}{{bytes .Capacity}}{{end}}</td></tr>{{end}}
+  </tbody></table></section>{{end}}
+  {{if or .RAIDs .Pools .Volumes}}<section class="card flush"><h2 class="pad">Storage</h2>
+  <table class="data compact"><thead><tr><th>Name</th><th>State</th><th>Usage</th><th class="num">Free</th><th class="num">Size</th></tr></thead><tbody>
+  {{range .RAIDs}}<tr><td>{{.Name}}{{with .Level}} <span class="muted small">{{.}}</span>{{end}}</td><td><span class="badge {{health .Status}}">{{with .State}}{{.}}{{else}}{{.Status}}{{end}}</span></td><td></td><td class="num">{{if .Capacity}}{{bytes .Free}}{{end}}</td><td class="num">{{if .Capacity}}{{bytes .Capacity}}{{end}}</td></tr>{{end}}
+  {{range .Pools}}<tr><td>{{.Name}}</td><td><span class="badge {{health .Status}}">{{.Status}}</span></td><td></td><td class="num">{{if .Capacity}}{{bytes .Free}}{{end}}</td><td class="num">{{if .Capacity}}{{bytes .Capacity}}{{end}}</td></tr>{{end}}
+  {{range .Volumes}}<tr><td>{{.Name}}</td><td><span class="badge {{health .Status}}">{{with .State}}{{.}}{{else}}{{.Status}}{{end}}</span></td><td>{{if .Capacity}}<div class="meter" data-pct="{{.UsedPct}}"><span class="track"><span class="fill"></span></span><span class="val">—</span></div>{{end}}</td><td class="num">{{if .Capacity}}{{bytes .Free}}{{end}}</td><td class="num">{{if .Capacity}}{{bytes .Capacity}}{{end}}</td></tr>{{end}}
+  </tbody></table></section>{{end}}
+</div>
+{{end}}
+{{if or .Temps .Fans .PSUs}}
+<section class="card">
+  <h2>Environment</h2>
+  <div class="chips">
+  {{range .Temps}}<span class="chip">{{.Name}} <strong>{{printf "%.0f" .Celsius}} °C</strong></span>{{end}}
+  {{range .Fans}}<span class="chip">{{.Name}} <strong>{{.RPM}} rpm</strong> <span class="badge {{health .Status}}">{{.Status}}</span></span>{{end}}
+  {{range .PSUs}}<span class="chip">{{.Name}} <span class="badge {{health .Status}}">{{.Status}}</span>{{if .Celsius}} {{printf "%.0f" .Celsius}} °C{{end}}</span>{{end}}
+  </div>
+</section>
+{{end}}
+{{if .Interfaces}}
+<section class="card flush"><h2 class="pad">SNMP interfaces</h2>
+<table class="data compact"><thead><tr><th>Interface</th><th>State</th><th>Alias</th><th class="num">Speed</th></tr></thead><tbody>
+{{range .Interfaces}}<tr><td class="mono">{{.Name}}</td><td><span class="badge {{if eq .Oper "up"}}ok{{else if eq .Oper "down"}}neutral{{end}}">{{.Oper}}</span></td><td class="small">{{.Alias}}</td><td class="num">{{if .SpeedMbps}}{{.SpeedMbps}} Mbit/s{{end}}</td></tr>{{end}}
+</tbody></table></section>
+{{end}}
 {{end}}

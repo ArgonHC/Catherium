@@ -104,7 +104,7 @@ func TestUsers(t *testing.T) {
 
 func TestSystemsAndSecrets(t *testing.T) {
 	c, _ := testutil.NewCore(t)
-	in := core.SystemInput{Name: "nas", Address: "192.168.1.20", Port: 22, Username: "admin", AuthMethod: core.AuthPassword, Secret: "pw", Tags: "NAS, qnap, nas", Enabled: true}
+	in := core.SystemInput{Name: "nas", Address: "192.168.1.20", Port: 22, Username: "admin", AuthMethod: core.AuthPassword, Secret: "pw", Tags: "NAS, qnap, nas", Enabled: true, SSHEnabled: true}
 	s, err := c.CreateSystem(actor, in)
 	if err != nil {
 		t.Fatal(err)
@@ -122,11 +122,11 @@ func TestSystemsAndSecrets(t *testing.T) {
 		t.Fatal("secret stored in plain text")
 	}
 	for _, bad := range []core.SystemInput{
-		{Name: "x", Address: "host;rm", Username: "u", AuthMethod: core.AuthCatheriumKey},
-		{Name: "x y", Address: "h", Username: "u", AuthMethod: core.AuthCatheriumKey},
-		{Name: "x", Address: "h", Username: "-oProxyCommand=x", AuthMethod: core.AuthCatheriumKey},
-		{Name: "x", Address: "h", Port: 70000, Username: "u", AuthMethod: core.AuthCatheriumKey},
-		{Name: "x", Address: "h", Username: "u", AuthMethod: core.AuthPrivateKey, Secret: "not a key"},
+		{Name: "x", Address: "host;rm", Username: "u", SSHEnabled: true, AuthMethod: core.AuthCatheriumKey},
+		{Name: "x y", Address: "h", Username: "u", SSHEnabled: true, AuthMethod: core.AuthCatheriumKey},
+		{Name: "x", Address: "h", Username: "-oProxyCommand=x", SSHEnabled: true, AuthMethod: core.AuthCatheriumKey},
+		{Name: "x", Address: "h", Port: 70000, Username: "u", SSHEnabled: true, AuthMethod: core.AuthCatheriumKey},
+		{Name: "x", Address: "h", Username: "u", SSHEnabled: true, AuthMethod: core.AuthPrivateKey, Secret: "not a key"},
 	} {
 		if _, err := c.CreateSystem(actor, bad); err == nil {
 			t.Fatalf("invalid input accepted: %+v", bad)
@@ -143,7 +143,7 @@ func TestSystemsAndSecrets(t *testing.T) {
 		t.Fatal("host key kept after address change")
 	}
 	c.Seal(actor)
-	if _, err := c.CreateSystem(actor, core.SystemInput{Name: "y", Address: "h", Username: "u", AuthMethod: core.AuthPassword, Secret: "pw"}); err == nil {
+	if _, err := c.CreateSystem(actor, core.SystemInput{Name: "y", Address: "h", Username: "u", AuthMethod: core.AuthPassword, Secret: "pw", SSHEnabled: true}); err == nil {
 		t.Fatal("secret stored while sealed")
 	}
 }

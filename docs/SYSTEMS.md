@@ -109,8 +109,52 @@ method *Password* with the `catherium` user, or *Private key* with an
 administrator account (less ideal: that account can change the NAS).
 
 Catherium detects QTS (`getcfg`) and shows the model and firmware.
-Volumes, RAID state, disk temperatures and fans come with **SNMP in 0.2**,
-because QTS exposes them reliably only there.
+Volumes, RAID state, disk health and temperatures, fans and power supplies
+come from **SNMP**, because QTS exposes them reliably only there.
+
+### SNMP on the QNAP
+
+1. In QTS open *Control Panel › Network & File Services › SNMP* and enable
+   the SNMP service (UDP port 161).
+2. Choose **SNMP V3** (recommended): enter a user name, authentication
+   **HMAC-SHA** (not MD5) with a password of 8+ characters, and enable
+   privacy with a second password. On firmware that offers only SNMP V1/V2,
+   set a long, random community instead of `public`.
+3. Allow UDP 161 from the Catherium host only, if the QTS firewall
+   (QuFirewall) is in use.
+4. In Catherium edit the system (or add it): *SNMP monitoring* → *SNMP v3*,
+   user, *SHA* and the two passwords. As encryption choose *AES*; if the
+   NAS does not answer, its firmware probably encrypts with DES only:
+   choose *DES (legacy)* then. For a
+   NAS that you do not want to log in to by SSH at all, uncheck *Manage over
+   SSH*: the system is then monitored by SNMP only.
+
+Catherium supports SHA, SHA-256 and SHA-512 for authentication and AES,
+AES-256 and, for older firmware only, DES for privacy. MD5 is not offered.
+QTS documents only the authentication choice (HMAC-MD5 or HMAC-SHA), not
+its privacy algorithm, so the AES/DES choice may need a try.
+The detail page then shows disks (slot, model, capacity, SMART state,
+temperature), RAID groups, storage pools, volumes with usage, fans, power
+supplies and temperatures, plus graphs for temperatures, fans, volume usage
+and per-interface traffic. Alerts fire for failing disks, degraded RAID
+groups, pool or volume problems, fan and power supply failures and
+temperatures above the thresholds (see *Alerts › Thresholds*).
+
+The QNAP values come from the NAS-MIB (enterprise 24681) as documented by
+QNAP and used by common monitoring tools. They were developed against the
+TS-932PX MIB; if your model reports something odd, please open an issue
+with the output of
+`snmpwalk -v3 -l authPriv -u USER -a SHA -A … -x AES -X … NAS 1.3.6.1.4.1.24681`
+(remove serial numbers).
+
+## SNMP for other devices
+
+Any device with SNMP (switches, routers, UPS, printers, Linux with
+`snmpd`) can be added as an SNMP-only system. Catherium reads the standard
+MIBs: system name and description, uptime, interfaces with 64-bit traffic
+counters, HOST-RESOURCES storage and processor load, and, for Linux
+`snmpd`, the UCD load averages and lm-sensors temperatures. Read-only access
+is enough; give Catherium its own v3 user or community.
 
 ## Other NAS systems
 

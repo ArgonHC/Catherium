@@ -33,7 +33,10 @@ facts_interval   = "1h"    # OS, interfaces, DNS, NTP, file systems
 workers          = 8       # systems polled in parallel
 command_timeout  = "20s"
 connect_timeout  = "10s"
-metrics_retain   = "48h"   # raw samples kept for the graphs
+metrics_retain   = "48h"   # raw samples (full resolution)
+history_5m       = "720h"  # 5-minute averages (30 days)
+history_1h       = "9600h" # hourly averages (400 days)
+snmp_timeout     = "5s"    # per SNMP request (3 retries)
 
 [updates]
 # Shows a note in the web UI when a newer Catherium release exists on

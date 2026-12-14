@@ -28,6 +28,7 @@ echo '@@loadavg'; cat /proc/loadavg
 echo '@@uptime'; cat /proc/uptime
 echo '@@netdev'; cat /proc/net/dev
 echo '@@df'; df -P -k / 2>/dev/null
+echo '@@diskstats'; cat /proc/diskstats 2>/dev/null
 exit 0
 `
 
@@ -191,6 +192,8 @@ func ParseUptime(lines []string) int64 {
 type NetCounters struct {
 	Rx, Tx uint64
 	At     time.Time
+	Ifaces map[string][2]uint64
+	Disks  map[string]DiskStat
 }
 
 // ParseNetDev returns the rx/tx byte counters of every interface.

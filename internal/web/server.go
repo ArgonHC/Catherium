@@ -22,6 +22,7 @@ import (
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
 	"github.com/ArgonHC/Catherium/internal/keystore"
+	"github.com/ArgonHC/Catherium/internal/monitor"
 	"github.com/ArgonHC/Catherium/internal/selfupdate"
 	"github.com/ArgonHC/Catherium/internal/sshx"
 	"github.com/ArgonHC/Catherium/internal/tlscert"
@@ -42,6 +43,7 @@ type Server struct {
 	Collector *collect.Collector
 	TLS       *tlscert.Manager
 	Updates   *selfupdate.Checker
+	Monitor   *monitor.Monitor
 
 	sessions   *sessionStore
 	loginLimit *auth.Limiter
@@ -113,7 +115,20 @@ var funcs = template.FuncMap{
 		}
 		return "ok"
 	},
-	"fmtf":  func(v float64) string { return fmt.Sprintf("%.2f", v) },
+	"fmtf": func(v float64) string { return fmt.Sprintf("%.2f", v) },
+	"health": func(st string) string {
+		switch st {
+		case "ok":
+			return "ok"
+		case "warning":
+			return "warn"
+		case "critical":
+			return "bad"
+		case "info":
+			return "info"
+		}
+		return "neutral"
+	},
 	"add":   func(a, b int) int { return a + b },
 	"sub":   func(a, b int) int { return a - b },
 	"join":  strings.Join,
@@ -271,6 +286,21 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /systems/{id}/hostkey/trust", a(s.hostKeyTrust))
 	mux.Handle("POST /systems/{id}/refresh", a(s.systemRefresh))
 
+	mux.Handle("GET /notifications", a(s.notificationsPage))
+	mux.Handle("POST /notifications/thresholds", a(s.thresholdsPost))
+	mux.Handle("POST /alerts/{id}/ack", a(s.alertAck))
+	mux.Handle("GET /notifications/targets/new", a(s.targetNew))
+	mux.Handle("POST /notifications/targets", a(s.targetCreate))
+	mux.Handle("GET /notifications/targets/{id}/edit", a(s.targetEdit))
+	mux.Handle("POST /notifications/targets/{id}/edit", a(s.targetUpdate))
+	mux.Handle("POST /notifications/targets/{id}/delete", a(s.targetDelete))
+	mux.Handle("POST /notifications/targets/{id}/test", a(s.targetTest))
+	mux.Handle("GET /notifications/rules/new", a(s.ruleNew))
+	mux.Handle("POST /notifications/rules", a(s.ruleCreate))
+	mux.Handle("GET /notifications/rules/{id}/edit", a(s.ruleEdit))
+	mux.Handle("POST /notifications/rules/{id}/edit", a(s.ruleUpdate))
+	mux.Handle("POST /notifications/rules/{id}/delete", a(s.ruleDelete))
+
 	mux.Handle("GET /users", a(s.usersPage))
 	mux.Handle("POST /users", a(s.userCreate))
 	mux.Handle("POST /users/{id}/{action}", a(s.userAction))
@@ -315,7 +345,34 @@ type page struct {
 	Sealed   bool
 	Version  string
 	Update   selfupdate.Status
+	Alerts   *alertBadge
 	Data     any
+}
+
+// alertBadge is the open-alert counter in the navigation.
+type alertBadge struct{ Total, Critical int }
+
+func (s *Server) alertBadge() *alertBadge {
+	counts, err := s.Core.AlertCounts()
+	if err != nil {
+		return nil
+	}
+	var b alertBadge
+	for _, bySev := range counts {
+		for sev, n := range bySev {
+			if sev == core.SevInfo {
+				continue
+			}
+			b.Total += n
+			if sev == core.SevCritical {
+				b.Critical += n
+			}
+		}
+	}
+	if b.Total == 0 {
+		return nil
+	}
+	return &b
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, title, nav string, data any) {
@@ -334,6 +391,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name, title, nav
 		if sess.UserID != "" && sess.MFADone {
 			if u, err := s.Core.User(sess.UserID); err == nil {
 				p.User = u
+				p.Alerts = s.alertBadge()
 			}
 		}
 	}

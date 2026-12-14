@@ -83,7 +83,7 @@ around 2.0, "OK").
 | Layer | Protects | Against |
 |---|---|---|
 | Unseal passphrase (Argon2id) | master key → SSH key, system passwords | stolen disk or backup |
-| App key (systemd credential, TPM2 if present) | TOTP secrets, TLS key, audit MAC | database copied to another machine |
+| App key (systemd credential, TPM2 if present) | TOTP secrets, TLS key, audit MAC, SNMP credentials, notification secrets (SMTP password, webhook secret, tokens) | database copied to another machine |
 | Recovery key | emergency access | lost passphrase |
 
 Without auto-unseal, a reboot leaves Catherium sealed until someone
@@ -91,6 +91,22 @@ unseals it — the most secure setting, at the price of a manual step. With
 auto-unseal bound to TPM2 a stolen disk still cannot be unsealed on other
 hardware; bound only to the host key, anyone with root or a copy of the
 disk can.
+
+SNMP credentials and notification secrets are under the app key, not the
+master key, so that monitoring and alerts keep working while sealed. Keep
+their reach small:
+
+- Use **SNMP v3** with authentication and privacy (`authPriv`), a user
+  that is only allowed to read, and allow UDP 161 only from Catherium.
+  Avoid v2c on networks you do not control: the community travels in clear
+  text.
+- Give Catherium its own SMTP account or an app password that can only
+  send, and use STARTTLS or TLS (Catherium refuses to log in without TLS).
+- Use a long, random ntfy topic or an access token, and a signing secret
+  for webhooks; check the `X-Catherium-Signature` header and the timestamp
+  on the receiving side.
+- Webhook redirects are not followed. Alert texts contain system names,
+  mount points and error messages: send them only to services you trust.
 
 ## 6. Sessions and login
 

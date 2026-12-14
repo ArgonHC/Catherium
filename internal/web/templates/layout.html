@@ -17,6 +17,7 @@
     <nav>
       <a href="/" class="{{if eq .Nav "dashboard"}}active{{end}}">Dashboard</a>
       <a href="/systems/new" class="{{if eq .Nav "systems"}}active{{end}}">Add system</a>
+      <a href="/notifications" class="{{if eq .Nav "notifications"}}active{{end}}">Alerts{{with .Alerts}} <span class="count {{if .Critical}}bad{{else}}warn{{end}}">{{.Total}}</span>{{end}}</a>
       <div class="nav-sep">Administration</div>
       <a href="/users" class="{{if eq .Nav "users"}}active{{end}}">Users</a>
       <a href="/settings" class="{{if eq .Nav "settings"}}active{{end}}">Settings</a>

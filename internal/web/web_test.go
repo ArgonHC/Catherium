@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/ArgonHC/Catherium/internal/collect"
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
+	"github.com/ArgonHC/Catherium/internal/monitor"
+	"github.com/ArgonHC/Catherium/internal/notify"
 	"github.com/ArgonHC/Catherium/internal/selfupdate"
 	"github.com/ArgonHC/Catherium/internal/sshx"
 	"github.com/ArgonHC/Catherium/internal/testutil"
@@ -140,7 +143,7 @@ func TestCSRFAndOrigin(t *testing.T) {
 func TestPagesRender(t *testing.T) {
 	cl, c, _ := setup(t)
 	login(t, cl, c)
-	sys, err := c.CreateSystem(core.SystemActor, core.SystemInput{Name: "pve-01", Address: "192.0.2.10", Port: 22, Username: "catherium", AuthMethod: core.AuthCatheriumKey, Enabled: true, Tags: "lab"})
+	sys, err := c.CreateSystem(core.SystemActor, core.SystemInput{Name: "pve-01", Address: "192.0.2.10", Port: 22, Username: "catherium", AuthMethod: core.AuthCatheriumKey, Enabled: true, SSHEnabled: true, Tags: "lab"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,5 +183,71 @@ func TestLogoutEndsSession(t *testing.T) {
 	resp, _ := cl.do("GET", "/settings", nil)
 	if resp.Request.URL.Path != "/login" {
 		t.Fatal("session still valid after logout")
+	}
+}
+
+func TestNotificationPages(t *testing.T) {
+	var hits atomic.Int32
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer hook.Close()
+	cl, c, s := setup(t)
+	s.Monitor = monitor.New(c, notify.NewSender("catherium.test"), c.Log, "https://catherium.test")
+	login(t, cl, c)
+	resp, body := cl.do("GET", "/notifications", nil)
+	if resp.StatusCode != 200 || !strings.Contains(body, "No open alerts") {
+		t.Fatalf("notifications page: %d", resp.StatusCode)
+	}
+	for _, k := range []string{"email", "webhook", "ntfy", "gotify"} {
+		if _, body := cl.do("GET", "/notifications/targets/new?kind="+k, nil); !strings.Contains(body, "New notification target") || strings.Contains(body, "ZgotmplZ") {
+			t.Fatalf("target form %s", k)
+		}
+	}
+	resp, body = cl.do("POST", "/notifications/targets", url.Values{"name": {"Hook"}, "kind": {"webhook"}, "url": {"ftp://x"}, "enabled": {"on"}})
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "http://") {
+		t.Fatalf("invalid target accepted: %d", resp.StatusCode)
+	}
+	cl.do("POST", "/notifications/targets", url.Values{"name": {"Hook"}, "kind": {"webhook"}, "url": {hook.URL}, "format": {"json"}, "secret": {"hmac-key-123"}, "enabled": {"on"}})
+	ts, _ := c.Targets()
+	if len(ts) != 1 {
+		t.Fatal("target not created")
+	}
+	_, body = cl.do("GET", "/notifications/targets/"+ts[0].ID+"/edit", nil)
+	if strings.Contains(body, "hmac-key-123") {
+		t.Fatal("edit form shows the secret")
+	}
+	_, body = cl.do("POST", "/notifications/targets/"+ts[0].ID+"/test", url.Values{})
+	if hits.Load() != 1 || !strings.Contains(body, "Test message sent") {
+		t.Fatalf("test message: %d hits", hits.Load())
+	}
+	if _, body = cl.do("GET", "/notifications/rules/new", nil); !strings.Contains(body, "All: Hardware (SNMP)") {
+		t.Fatal("rule form")
+	}
+	cl.do("POST", "/notifications/rules", url.Values{"name": {"Everything"}, "events": {"*"}, "min_severity": {"warning"},
+		"targets": {ts[0].ID}, "scope_kind": {"tag"}, "scope_tag": {"Lab"}, "on_resolve": {"on"}, "repeat_hours": {"4"}, "enabled": {"on"}})
+	rules, _ := c.Rules()
+	if len(rules) != 1 || rules[0].Scope != "tag:lab" || rules[0].RepeatHours != 4 {
+		t.Fatalf("rule: %+v", rules)
+	}
+	if _, body = cl.do("GET", "/notifications/rules/"+rules[0].ID+"/edit", nil); !strings.Contains(body, `value="lab"`) {
+		t.Fatal("rule edit form")
+	}
+	cl.do("POST", "/notifications/thresholds", url.Values{"down_minutes": {"5"}, "cpu_warn": {"80"}, "cpu_minutes": {"15"}, "mem_warn": {"85"},
+		"mem_crit": {"95"}, "disk_warn": {"80"}, "disk_crit": {"90"}, "offset_warn": {"1,5"}, "offset_crit": {"10"}, "disk_temp_warn": {"50"},
+		"disk_temp_crit": {"60"}, "temp_warn": {"70"}, "temp_crit": {"85"}, "cert_days": {"21"}})
+	if th := c.Settings().Thresholds; th.DownMinutes != 5 || th.OffsetWarn != 1.5 || th.CertDays != 21 {
+		t.Fatalf("thresholds: %+v", th)
+	}
+	resp, _ = cl.do("POST", "/notifications/thresholds", url.Values{"down_minutes": {"5"}, "cpu_minutes": {"5"}, "mem_warn": {"95"}, "mem_crit": {"90"}})
+	if th := c.Settings().Thresholds; th.MemWarn != 85 {
+		t.Fatal("invalid thresholds saved")
+	}
+	_, body = cl.do("GET", "/notifications", nil)
+	if !strings.Contains(body, "Everything") || !strings.Contains(body, "Hook") || strings.Contains(body, "ZgotmplZ") {
+		t.Fatal("notifications page does not list target and rule")
+	}
+	cl.do("POST", "/notifications/rules/"+rules[0].ID+"/delete", url.Values{})
+	cl.do("POST", "/notifications/targets/"+ts[0].ID+"/delete", url.Values{})
+	if ts, _ := c.Targets(); len(ts) != 0 {
+		t.Fatal("target not deleted")
 	}
 }

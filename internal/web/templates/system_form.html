@@ -5,8 +5,10 @@
   <div class="form-grid">
     <label class="field">Name<input name="name" value="{{.Data.In.Name}}" required maxlength="63" placeholder="pve-01" autofocus></label>
     <label class="field">Address (IP or DNS name)<input name="address" value="{{.Data.In.Address}}" required maxlength="253" placeholder="192.168.1.10"></label>
+    <label class="check span2"><input type="checkbox" name="ssh_enabled" {{if .Data.In.SSHEnabled}}checked{{end}}> Manage over SSH <span class="muted small">(Linux servers, VMs, containers, NAS)</span></label>
+    <div class="span2 form-grid" data-show="ssh_enabled=on">
     <label class="field">SSH port<input name="port" type="number" min="1" max="65535" value="{{.Data.In.Port}}"></label>
-    <label class="field">SSH user<input name="username" value="{{.Data.In.Username}}" required maxlength="32"></label>
+    <label class="field">SSH user<input name="username" value="{{.Data.In.Username}}" maxlength="32"></label>
     <label class="field span2">Authentication
       <select name="auth">
         <option value="catherium-key" {{if eq .Data.In.AuthMethod "catherium-key"}}selected{{end}}>Catherium's SSH key (recommended)</option>
@@ -19,6 +21,26 @@
     <label class="field span2" data-auth="private-key">Key passphrase (if the key is encrypted)<input type="password" name="key_pass" autocomplete="off"></label>
     <label class="field span2" data-auth="password">Password{{if .Data.Sys}} <span class="muted small">(leave empty to keep the stored password)</span>{{end}}<input type="password" name="secret_pw" autocomplete="new-password" maxlength="1024"></label>
     <p class="span2 muted small" data-auth="private-key password">Keys and passwords are stored encrypted under the master key and need an unsealed Catherium.</p>
+    </div>
+    <label class="field span2">SNMP monitoring
+      <select name="snmp_version">
+        <option value="" {{if eq .Data.In.SNMPVersion ""}}selected{{end}}>Off</option>
+        <option value="2c" {{if eq .Data.In.SNMPVersion "2c"}}selected{{end}}>SNMP v2c (community)</option>
+        <option value="3" {{if eq .Data.In.SNMPVersion "3"}}selected{{end}}>SNMP v3 (user, authentication, encryption — recommended)</option>
+      </select>
+    </label>
+    <div class="span2 form-grid" data-show="snmp_version=2c 3">
+      <label class="field">SNMP port<input name="snmp_port" type="number" min="1" max="65535" value="{{or .Data.In.SNMPPort 161}}"></label>
+      <label class="field" data-show="snmp_version=2c">Community{{if .Data.Sys}} <span class="muted small">(empty keeps the stored one)</span>{{end}}<input type="password" name="snmp_community" autocomplete="off" maxlength="64"></label>
+      <label class="field" data-show="snmp_version=3">User<input name="snmp_user" value="{{.Data.In.SNMP.User}}" maxlength="64" autocomplete="off"></label>
+      <label class="field" data-show="snmp_version=3">Authentication
+        <select name="snmp_auth_proto">{{range .Data.AuthProtos}}<option {{if eq . $.Data.In.SNMP.AuthProto}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label class="field" data-show="snmp_version=3">Authentication password{{if .Data.Sys}} <span class="muted small">(empty keeps it)</span>{{end}}<input type="password" name="snmp_auth_pass" autocomplete="new-password" maxlength="128"></label>
+      <label class="field" data-show="snmp_version=3">Encryption
+        <select name="snmp_priv_proto">{{range .Data.PrivProtos}}<option {{if eq . $.Data.In.SNMP.PrivProto}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label class="field" data-show="snmp_version=3">Encryption password{{if .Data.Sys}} <span class="muted small">(empty keeps it)</span>{{end}}<input type="password" name="snmp_priv_pass" autocomplete="new-password" maxlength="128"></label>
+      <p class="span2 muted small">Read-only access is enough. SNMP credentials are encrypted with the app key, so monitoring and alerts continue while Catherium is sealed. On a QNAP enable SNMP under Control Panel › Network &amp; File Services › SNMP.</p>
+    </div>
     <label class="field">Tags <span class="muted small">(comma-separated)</span><input name="tags" value="{{.Data.In.Tags}}" maxlength="400" placeholder="proxmox, prod"></label>
     <label class="check"><input type="checkbox" name="enabled" {{if .Data.In.Enabled}}checked{{end}}> Poll this system</label>
     <label class="field span2">Notes<textarea name="notes" rows="2" maxlength="4000">{{.Data.In.Notes}}</textarea></label>

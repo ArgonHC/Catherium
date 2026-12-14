@@ -64,6 +64,73 @@
       auth.addEventListener("change", sync);
       sync();
     }
+    // Generic toggles: data-show="field=value1 value2" shows an element only
+    // while the named control has one of the values (checkboxes: on/off).
+    var shown = document.querySelectorAll("[data-show]");
+    if (shown.length) {
+      var val = function (name) {
+        var el = document.querySelector("[name='" + name + "']");
+        if (!el) { return ""; }
+        if (el.type === "checkbox") { return el.checked ? "on" : "off"; }
+        return el.value;
+      };
+      var syncShow = function () {
+        shown.forEach(function (el) {
+          var spec = el.getAttribute("data-show").split("=");
+          var vis = spec[1].split(" ").indexOf(val(spec[0])) >= 0;
+          var parent = el.closest("[data-show]:not([data-show='" + el.getAttribute("data-show") + "'])");
+          el.hidden = !vis;
+          if (parent && parent.hidden) { el.hidden = true; }
+        });
+      };
+      document.querySelectorAll("input[type=checkbox], select").forEach(function (c) { c.addEventListener("change", syncShow); });
+      syncShow();
+    }
+    // Chart crosshair: one tooltip lists every series at the nearest time.
+    document.querySelectorAll("figure.chart[data-chart]").forEach(function (fig) {
+      var d;
+      try { d = JSON.parse(fig.getAttribute("data-chart")); } catch (e) { return; }
+      if (!d.t || !d.t.length) { return; }
+      var svg = fig.querySelector("svg"), line = fig.querySelector(".xh"), tip = fig.querySelector(".tip");
+      var fmt = function (v) {
+        if (v === null || v === undefined) { return "—"; }
+        switch (d.u) {
+          case "pct": return Math.round(v) + " %";
+          case "c": return Math.round(v) + " °C";
+          case "rpm": return Math.round(v) + " rpm";
+          case "s": return (Math.abs(v) < 1 ? Math.round(v * 1000) + " ms" : v.toFixed(1) + " s");
+          case "bps":
+            var u = ["B", "KiB", "MiB", "GiB", "TiB"], i = 0;
+            while (Math.abs(v) >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+            return (i ? v.toFixed(1) : Math.round(v)) + " " + u[i] + "/s";
+        }
+        return v.toFixed(2);
+      };
+      var hide = function () { line.setAttribute("visibility", "hidden"); tip.hidden = true; };
+      svg.addEventListener("pointerleave", hide);
+      svg.addEventListener("pointermove", function (ev) {
+        var r = svg.getBoundingClientRect();
+        var vx = (ev.clientX - r.left) / r.width * d.w;
+        if (vx < d.l || vx > d.r) { hide(); return; }
+        var best = 0;
+        for (var i = 1; i < d.x.length; i++) { if (Math.abs(d.x[i] - vx) < Math.abs(d.x[best] - vx)) { best = i; } }
+        line.setAttribute("x1", d.x[best]); line.setAttribute("x2", d.x[best]); line.setAttribute("visibility", "visible");
+        while (tip.firstChild) { tip.removeChild(tip.firstChild); }
+        var t = document.createElement("div"); t.className = "t"; t.textContent = d.lb[best]; tip.appendChild(t);
+        d.s.forEach(function (s, k) {
+          var row = document.createElement("div");
+          var key = document.createElement("i"); key.className = "s" + (k + 1); row.appendChild(key);
+          var val = document.createElement("strong"); val.textContent = fmt(s.v[best]); row.appendChild(val);
+          row.appendChild(document.createTextNode(s.n));
+          tip.appendChild(row);
+        });
+        tip.hidden = false;
+        var px = d.x[best] / d.w * r.width;
+        var left = px + 12;
+        if (left + tip.offsetWidth > r.width) { left = px - tip.offsetWidth - 12; }
+        tip.style.left = Math.max(0, left) + "px";
+      });
+    });
     // Live dashboard via Server-Sent Events.
     var table = document.querySelector("table[data-live]");
     if (table && window.EventSource) {

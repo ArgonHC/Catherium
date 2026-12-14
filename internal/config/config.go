@@ -50,6 +50,9 @@ type Collect struct {
 	CommandTimeout  Duration `toml:"command_timeout"`  // 20s
 	ConnectTimeout  Duration `toml:"connect_timeout"`  // 10s
 	MetricsRetain   Duration `toml:"metrics_retain"`   // 48h (raw samples)
+	History5m       Duration `toml:"history_5m"`       // 30 days of 5-minute averages
+	History1h       Duration `toml:"history_1h"`       // 400 days of hourly averages
+	SNMPTimeout     Duration `toml:"snmp_timeout"`     // 5s per request
 }
 
 // Updates controls the GitHub release check for Catherium itself.
@@ -85,7 +88,8 @@ func Default() *Config {
 		Server:  Server{Listen: ":8443", DataDir: "/var/lib/catherium", AppKeyFile: "/etc/catherium/credentials/catherium-app-key.cred"},
 		Session: Session{IdleMinutes: 30, MaxHours: 12},
 		Collect: Collect{MetricsInterval: Duration{30 * time.Second}, FactsInterval: Duration{time.Hour}, Workers: 8,
-			CommandTimeout: Duration{20 * time.Second}, ConnectTimeout: Duration{10 * time.Second}, MetricsRetain: Duration{48 * time.Hour}},
+			CommandTimeout: Duration{20 * time.Second}, ConnectTimeout: Duration{10 * time.Second}, MetricsRetain: Duration{48 * time.Hour},
+			History5m: Duration{30 * 24 * time.Hour}, History1h: Duration{400 * 24 * time.Hour}, SNMPTimeout: Duration{5 * time.Second}},
 		Updates: Updates{Check: true, Repo: "ArgonHC/Catherium"},
 		Log:     Log{Level: "info"},
 	}
@@ -153,6 +157,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Collect.MetricsRetain.Duration < time.Hour {
 		errs = append(errs, errors.New("collect.metrics_retain must be at least 1h"))
+	}
+	if c.Collect.History5m.Duration < c.Collect.MetricsRetain.Duration || c.Collect.History1h.Duration < c.Collect.History5m.Duration {
+		errs = append(errs, errors.New("collect: metrics_retain <= history_5m <= history_1h is required"))
+	}
+	if c.Collect.SNMPTimeout.Duration < 500*time.Millisecond || c.Collect.SNMPTimeout.Duration > time.Minute {
+		errs = append(errs, errors.New("collect.snmp_timeout must be between 500ms and 1m"))
 	}
 	if c.Updates.Repo != "" && strings.Count(c.Updates.Repo, "/") != 1 {
 		errs = append(errs, errors.New("updates.repo must look like owner/name"))

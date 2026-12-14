@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/ArgonHC/Catherium/internal/keystore"
+	"github.com/ArgonHC/Catherium/internal/snmp"
 	"github.com/ArgonHC/Catherium/internal/store"
 )
 
@@ -21,6 +22,7 @@ const (
 	AuthCatheriumKey = "catherium-key" // Catherium's own Ed25519 key (recommended)
 	AuthPrivateKey   = "private-key"   // an uploaded private key
 	AuthPassword     = "password"      // SSH password
+	AuthNone         = "none"          // SNMP-only system, no SSH
 )
 
 // Host key states.
@@ -53,6 +55,18 @@ type System struct {
 	LastErrorAt   time.Time
 	Created       time.Time
 	Updated       time.Time
+
+	SSHEnabled  bool
+	SNMPVersion string // "" (off), "2c" or "3"
+	SNMPPort    int
+	SNMPData    *snmp.Data
+	SNMPAt      time.Time
+	SNMPError   string
+}
+
+// SSHReady reports whether the system can be polled over SSH.
+func (s System) SSHReady() bool {
+	return s.SSHEnabled && s.HostKeyStatus == HostKeyTrusted
 }
 
 // Facts is the inventory collected from a system.
@@ -172,6 +186,11 @@ type SystemInput struct {
 	Tags       string
 	Notes      string
 	Enabled    bool
+
+	SSHEnabled  bool
+	SNMPVersion string // "" disables SNMP
+	SNMPPort    int
+	SNMP        snmp.Config // credentials; empty secrets keep the stored ones
 }
 
 func (in *SystemInput) normalise() error {
@@ -190,14 +209,39 @@ func (in *SystemInput) normalise() error {
 	if in.Port < 1 || in.Port > 65535 {
 		return errors.New("the port must be between 1 and 65535")
 	}
-	if !sshUserRe.MatchString(in.Username) {
-		return errors.New("the SSH user name is not valid")
+	if in.SSHEnabled {
+		if !sshUserRe.MatchString(in.Username) {
+			return errors.New("the SSH user name is not valid")
+		}
+		switch in.AuthMethod {
+		case AuthCatheriumKey, AuthPrivateKey, AuthPassword:
+		default:
+			return errors.New("unknown authentication method")
+		}
+	} else {
+		in.AuthMethod, in.Secret, in.KeyPass = AuthNone, "", ""
+		if in.Username == "" {
+			in.Username = "catherium"
+		}
+		if !sshUserRe.MatchString(in.Username) {
+			return errors.New("the SSH user name is not valid")
+		}
 	}
-	switch in.AuthMethod {
-	case AuthCatheriumKey, AuthPrivateKey, AuthPassword:
+	switch in.SNMPVersion {
+	case "", "2c", "3":
 	default:
-		return errors.New("unknown authentication method")
+		return errors.New("SNMP version must be 2c or 3")
 	}
+	if in.SNMPPort == 0 {
+		in.SNMPPort = 161
+	}
+	if in.SNMPPort < 1 || in.SNMPPort > 65535 {
+		return errors.New("the SNMP port must be between 1 and 65535")
+	}
+	if !in.SSHEnabled && in.SNMPVersion == "" {
+		return errors.New("enable SSH, SNMP or both")
+	}
+	in.SNMP.Version = in.SNMPVersion
 	if len(in.Notes) > 4000 {
 		return errors.New("notes are limited to 4000 characters")
 	}
@@ -280,7 +324,7 @@ func (c *Core) CreateSystem(actor Actor, in SystemInput) (System, error) {
 		if err != nil {
 			return err
 		}
-		if in.AuthMethod != AuthCatheriumKey && in.Secret == "" {
+		if in.SSHEnabled && in.AuthMethod != AuthCatheriumKey && in.Secret == "" {
 			return errors.New("enter the password or private key")
 		}
 		id := keystore.RandomID()
@@ -288,10 +332,17 @@ func (c *Core) CreateSystem(actor Actor, in SystemInput) (System, error) {
 		if err != nil {
 			return err
 		}
+		var snmpSecret []byte
+		if in.SNMPVersion != "" {
+			if snmpSecret, err = c.sealSNMP(id, in.SNMP); err != nil {
+				return err
+			}
+		}
 		now := time.Now().Unix()
-		_, err = c.DB.Exec(`INSERT INTO systems(id, name, address, port, username, auth_method, secret, tags, notes, enabled, created, updated)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, in.Name, in.Address, in.Port, in.Username, in.AuthMethod, secret,
-			strings.Join(tags, ","), in.Notes, in.Enabled, now, now)
+		_, err = c.DB.Exec(`INSERT INTO systems(id, name, address, port, username, auth_method, secret, tags, notes, enabled, created, updated,
+			ssh_enabled, snmp_version, snmp_port, snmp_secret)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, in.Name, in.Address, in.Port, in.Username, in.AuthMethod, secret,
+			strings.Join(tags, ","), in.Notes, in.Enabled, now, now, in.SSHEnabled, in.SNMPVersion, in.SNMPPort, snmpSecret)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return errors.New("a system with this name already exists")
@@ -301,7 +352,7 @@ func (c *Core) CreateSystem(actor Actor, in SystemInput) (System, error) {
 		s, err = c.System(id)
 		return err
 	}()
-	c.Audit(actor, "system.create", in.Name, fmt.Sprintf("%s@%s:%d (%s)", in.Username, in.Address, in.Port, in.AuthMethod), err)
+	c.Audit(actor, "system.create", in.Name, in.describe(), err)
 	return s, err
 }
 
@@ -320,8 +371,37 @@ func (c *Core) UpdateSystem(actor Actor, id string, in SystemInput) error {
 		if err != nil {
 			return err
 		}
+		var snmpSecret []byte
+		if in.SNMPVersion != "" {
+			cfg := in.SNMP
+			if old.SNMPVersion == in.SNMPVersion {
+				// Keep stored secrets that were left empty in the form.
+				if prev, err := c.SNMPConfig(old); err == nil {
+					if cfg.Community == "" {
+						cfg.Community = prev.Community
+					}
+					if cfg.AuthPass == "" && cfg.User == prev.User {
+						cfg.AuthPass = prev.AuthPass
+					}
+					if cfg.PrivPass == "" && cfg.User == prev.User {
+						cfg.PrivPass = prev.PrivPass
+					}
+				}
+			}
+			if snmpSecret, err = c.sealSNMP(id, cfg); err != nil {
+				return err
+			}
+		}
 		return c.DB.Tx(func(tx *sql.Tx) error {
-			if in.AuthMethod == AuthCatheriumKey {
+			if _, err := tx.Exec(`UPDATE systems SET ssh_enabled = ?, snmp_version = ?, snmp_port = ?, snmp_secret = ? WHERE id = ?`,
+				in.SSHEnabled, in.SNMPVersion, in.SNMPPort, snmpSecret, id); err != nil {
+				return err
+			}
+			if !in.SSHEnabled {
+				if _, err := tx.Exec(`UPDATE systems SET secret = NULL WHERE id = ?`, id); err != nil {
+					return err
+				}
+			} else if in.AuthMethod == AuthCatheriumKey {
 				if _, err := tx.Exec(`UPDATE systems SET secret = NULL WHERE id = ?`, id); err != nil {
 					return err
 				}
@@ -349,7 +429,7 @@ func (c *Core) UpdateSystem(actor Actor, id string, in SystemInput) error {
 			return err
 		})
 	}()
-	c.Audit(actor, "system.update", old.Name, fmt.Sprintf("%s@%s:%d (%s)", in.Username, in.Address, in.Port, in.AuthMethod), err)
+	c.Audit(actor, "system.update", old.Name, in.describe(), err)
 	return err
 }
 
@@ -360,21 +440,33 @@ func (c *Core) DeleteSystem(actor Actor, id string) error {
 		return err
 	}
 	_, err = c.DB.Exec(`DELETE FROM systems WHERE id = ?`, id)
+	if err == nil {
+		c.DB.Exec(`DELETE FROM alerts WHERE system_id = ?`, id)
+	}
 	c.Audit(actor, "system.delete", s.Name, "", err)
 	return err
 }
 
-const systemCols = `id, name, address, port, username, auth_method, secret IS NOT NULL, host_key, host_key_status, pending_key, tags, notes, enabled, facts, facts_at, last_seen, last_error, last_error_at, created, updated`
+const systemCols = `id, name, address, port, username, auth_method, secret IS NOT NULL, host_key, host_key_status, pending_key, tags, notes, enabled, facts, facts_at, last_seen, last_error, last_error_at, created, updated,
+	ssh_enabled, snmp_version, snmp_port, snmp_data, snmp_at, snmp_error`
 
 func scanSystem(row interface{ Scan(...any) error }) (System, error) {
 	var s System
-	var tags, facts string
-	var factsAt, seen, errAt, created, updated int64
+	var tags, facts, snmpData string
+	var factsAt, seen, errAt, created, updated, snmpAt int64
 	err := row.Scan(&s.ID, &s.Name, &s.Address, &s.Port, &s.Username, &s.AuthMethod, &s.HasSecret, &s.HostKey, &s.HostKeyStatus, &s.PendingKey,
-		&tags, &s.Notes, &s.Enabled, &facts, &factsAt, &seen, &s.LastError, &errAt, &created, &updated)
+		&tags, &s.Notes, &s.Enabled, &facts, &factsAt, &seen, &s.LastError, &errAt, &created, &updated,
+		&s.SSHEnabled, &s.SNMPVersion, &s.SNMPPort, &snmpData, &snmpAt, &s.SNMPError)
 	if err != nil {
 		return s, store.NotFound(err)
 	}
+	if snmpData != "" && snmpData != "{}" {
+		var d snmp.Data
+		if json.Unmarshal([]byte(snmpData), &d) == nil {
+			s.SNMPData = &d
+		}
+	}
+	s.SNMPAt = unixOrZero(snmpAt)
 	if tags != "" {
 		s.Tags = strings.Split(tags, ",")
 	}
@@ -509,5 +601,66 @@ func (c *Core) SaveFacts(id string, f Facts) error {
 		return err
 	}
 	_, err = c.DB.Exec(`UPDATE systems SET facts = ?, facts_at = ?, last_seen = ?, last_error = '' WHERE id = ?`, string(b), time.Now().Unix(), time.Now().Unix(), id)
+	return err
+}
+
+func (in SystemInput) describe() string {
+	var parts []string
+	if in.SSHEnabled {
+		parts = append(parts, fmt.Sprintf("ssh %s@%s:%d (%s)", in.Username, in.Address, in.Port, in.AuthMethod))
+	}
+	if in.SNMPVersion != "" {
+		parts = append(parts, fmt.Sprintf("snmp v%s %s:%d", in.SNMPVersion, in.Address, in.SNMPPort))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// SNMP credentials are encrypted with the app key, not the master key, so
+// that read-only SNMP monitoring and its alerts keep working while
+// Catherium is sealed (e.g. after a reboot).
+func (c *Core) sealSNMP(id string, cfg snmp.Config) ([]byte, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(cfg)
+	defer clear(b)
+	return c.SealApp("snmp-secret", b, "system|"+id)
+}
+
+// SNMPConfig returns the decrypted SNMP credentials of a system.
+func (c *Core) SNMPConfig(s System) (snmp.Config, error) {
+	var blob []byte
+	if err := c.DB.QueryRow(`SELECT snmp_secret FROM systems WHERE id = ?`, s.ID).Scan(&blob); err != nil {
+		return snmp.Config{}, err
+	}
+	if blob == nil {
+		return snmp.Config{}, errors.New("no SNMP credentials stored")
+	}
+	pt, err := c.OpenApp("snmp-secret", blob, "system|"+s.ID)
+	if err != nil {
+		return snmp.Config{}, err
+	}
+	defer clear(pt)
+	var cfg snmp.Config
+	err = json.Unmarshal(pt, &cfg)
+	return cfg, err
+}
+
+// SaveSNMP stores the result of an SNMP poll (data or error).
+func (c *Core) SaveSNMP(id string, d *snmp.Data, pollErr error) error {
+	now := time.Now().Unix()
+	if pollErr != nil {
+		msg := pollErr.Error()
+		if len(msg) > 500 {
+			msg = msg[:500]
+		}
+		_, err := c.DB.Exec(`UPDATE systems SET snmp_error = ? WHERE id = ?`, msg, id)
+		return err
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	_, err = c.DB.Exec(`UPDATE systems SET snmp_data = ?, snmp_at = ?, snmp_error = '' WHERE id = ?`, string(b), now, id)
 	return err
 }

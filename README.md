@@ -24,18 +24,44 @@ Catherium shows all your Linux machines on one dashboard: whether they are
 reachable, how loaded they are, which OS they run, how their network, DNS
 and time are configured and how full their disks are. It needs **no agent**
 on the managed systems: it logs in over SSH as a dedicated, unprivileged
-user and runs short, read-only POSIX shell commands.
+user and runs short, read-only POSIX shell commands, and it reads NAS
+hardware (disks, RAID, fans, temperatures) over SNMP.
 
 It runs as a single Go binary with a hardened systemd unit on Debian,
 Ubuntu, Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, CentOS Stream,
 openSUSE Leap and SLES — no Docker, no database server, no runtime.
 
-> **Status:** 0.1 (foundation). Monitoring, login, TLS and the system
-> inventory work; syslog, SNMP, jobs, updates and notifications follow in
-> the next releases (see the [roadmap](#roadmap)). Not independently
+> **Status:** 0.2 (monitoring). Login, TLS, the system inventory,
+> long-term graphs, SNMP and alerting with notifications work; syslog, the
+> web terminal, jobs and updates follow in the next releases (see the
+> [roadmap](#roadmap)). Not independently
 > audited yet. Read [SECURITY.md](SECURITY.md) before relying on it.
 
-## Features in 0.1
+## Features
+
+**New in 0.2: monitoring and alerts**
+- **Long-term history**: raw samples for 48 hours, 5-minute averages and
+  maxima for 30 days, hourly values for 400 days (all configurable).
+  Graphs for 1 hour to 1 year with a crosshair tooltip.
+- Graphs **per network interface and VLAN**, **disk I/O** per disk and in
+  total, volume usage, temperatures and fans.
+- **SNMP v2c and v3** (SHA-2 authentication, AES encryption). QNAP NAS
+  (tested model: TS-932PX) show disks with SMART state and temperature,
+  RAID groups, storage pools, volumes, fans, power supplies and system
+  temperature. Other devices show the standard MIBs (interfaces, storage,
+  CPU, lm-sensors). Systems can be SNMP-only (switches, NAS without SSH).
+- **Alerts**: unreachable systems, changed host keys, CPU, memory, file
+  systems and volumes, clock offset, disk/RAID/pool/volume/fan/PSU
+  failures, temperatures, Catherium sealed, certificate expiry, new
+  release. Thresholds are editable in the web UI.
+- **Notification center**: targets for **e-mail** (STARTTLS/TLS),
+  **webhooks** (JSON, Slack, Discord, optional HMAC signature), **ntfy**
+  and **Gotify**; rules by event, severity and system or tag, with
+  "resolved" messages, reminders and acknowledgement; test button and
+  delivery log.
+- SNMP credentials and notification secrets are encrypted with the app key,
+  so SNMP monitoring and alerts keep running while Catherium is sealed.
+
 
 **Dashboard**
 - One table of all systems with status, OS, uptime and small live CPU,
@@ -104,8 +130,8 @@ system. Details: [docs/INSTALL.md](docs/INSTALL.md).
 
 | Version | Content |
 |---|---|
-| **0.1** | Foundation: login with TOTP, systems over SSH, dashboard, detail view, TLS, audit, installer |
-| 0.2 | Monitoring: longer metric history, per-NIC/VLAN graphs, disk IO, SNMP (QNAP TS-932PX first), notification center (e-mail, webhooks) with rules |
+| 0.1 | Foundation: login with TOTP, systems over SSH, dashboard, detail view, TLS, audit, installer |
+| **0.2** | Monitoring: longer metric history, per-NIC/VLAN graphs, disk IO, SNMP (QNAP TS-932PX first), alerts, notification center (e-mail, webhooks, ntfy, Gotify) with rules |
 | 0.3 | Syslog server, web SSH terminal, debugging tools (ping, traceroute, DNS) |
 | 0.4 | Update manager (apt, dnf, zypper, apk) with a narrow sudoers allowlist, job manager (one-off and scheduled), file transfer between systems (relay or direct rsync) |
 | 0.5 | File browser, passkeys (WebAuthn), REST API, backups, ACME client |
