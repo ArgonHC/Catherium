@@ -156,6 +156,24 @@ func TestRelayTransfer(t *testing.T) {
 		t.Errorf("output: %+v", run.Results[0])
 	}
 
+	// Buffered in the temporary directory, which is empty afterwards.
+	tmp := t.TempDir()
+	r.TempDir = func() string { return tmp }
+	j.Spec.Buffer = true
+	j.Spec.DestPath = filepath.Join(dir, "buffered")
+	id, _ = r.Start(j, TriggerManual, core.SystemActor)
+	run = wait(t, c, r, id)
+	if b, err := os.ReadFile(filepath.Join(dir, "buffered", "my files", "sub", "it's.txt")); run.Status != core.RunOK || err != nil || string(b) != "hello" {
+		t.Fatalf("buffered: %v %q\n%s", err, b, run.Results[0].Output)
+	}
+	if !strings.Contains(run.Results[0].Output, "Buffering in "+tmp) {
+		t.Errorf("output: %s", run.Results[0].Output)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("spool file left: %v", left)
+	}
+	j.Spec.Buffer = false
+
 	// A missing source fails.
 	j.Spec.SourcePath = filepath.Join(dir, "missing")
 	id, _ = r.Start(j, TriggerManual, core.SystemActor)

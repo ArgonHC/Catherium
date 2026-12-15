@@ -171,7 +171,27 @@ With [Iridium](https://github.com/ArgonHC/iridium-ca): issue a *TLS server*
 certificate for `catherium.example.internal` with server-side key
 generation, download certificate, chain and key as PEM, upload them here.
 Make sure the Iridium root is trusted by your browser. Renew before expiry
-(Catherium shows the remaining days; ACME support is planned for 0.5).
+(Catherium shows the remaining days), or let Catherium do it with ACME:
+
+### Automatic certificate (ACME)
+
+Under *Settings › HTTPS certificate › Automatic certificate (ACME)* enter
+the directory URL of your CA (Let's Encrypt:
+`https://acme-v02.api.letsencrypt.org/directory`, or the ACME directory of
+Iridium or step-ca), optionally a contact address, and choose the challenge:
+
+- **http-01** (default): the CA connects to port 80 of the host name in
+  `base_url`. Catherium listens on `:80` (configurable) only while the CA
+  validates; the systemd unit already allows binding to low ports.
+- **tls-alpn-01**: the CA connects to port 443. Works only if Catherium
+  listens on 443 or a port forward maps 443 to Catherium's port.
+
+For an internal CA whose root certificate this host does not trust, paste
+the root (PEM). If the CA requires external account binding, enter the key
+ID and the base64url HMAC key (stored encrypted). Catherium requests a
+certificate right away, renews it when a third of its lifetime is left,
+retries failures every six hours and raises the alert `catherium.acme`.
+A failed renewal keeps the current certificate.
 
 *Use a self-signed certificate again* generates a new bootstrap
 certificate.
@@ -254,6 +274,33 @@ Updates page). *Jobs & transfers* runs commands, updates, reboots and file
 copies on demand or on a cron schedule. Details:
 [UPDATES.md](UPDATES.md).
 
+### File browser
+
+*Files* on a system page opens a file browser over SFTP (install
+`openssh-sftp-server` on Debian/Ubuntu if the system reports that the SFTP
+subsystem is missing). It works with the rights of the `catherium` user on
+that system. Uploads are streamed to a temporary file on the Catherium
+server first. By default that is the service's private `/tmp`; for large
+files choose a directory on a bigger disk under *Settings › Temporary
+directory*, e.g. `/mnt/tmp`. Because of the systemd sandbox the directory
+must be allowed once:
+
+```bash
+sudo install -d -o catherium -g catherium -m 0700 /mnt/tmp
+sudo mkdir -p /etc/systemd/system/catherium.service.d
+printf '[Service]\nReadWritePaths=/mnt/tmp\n' | sudo tee /etc/systemd/system/catherium.service.d/tempdir.conf
+sudo systemctl daemon-reload && sudo systemctl restart catherium
+```
+
+Paths under `/home` are not possible (`ProtectHome`). Limits are set in
+`[files]` of the configuration (`max_upload_mb`, `max_edit_kb`).
+
+### Passkeys and API tokens
+
+Under *Account* you can add passkeys (sign in without password and code;
+they work only at the host name of `base_url`) and create API tokens for
+the [REST API](API.md).
+
 ---
 
 ## 7. Users
@@ -311,6 +358,13 @@ three releases are kept in `/opt/catherium/releases/`.
 
 ## 10. Backup and restore
 
+Catherium backs up its database every day at 03:00 to
+`/var/backups/catherium/catherium-auto-*.db` and keeps 14 copies. Change the
+hour, the number and the directory under *Settings › Backups* (another
+directory needs the same `ReadWritePaths` drop-in as the temporary
+directory), start a backup with *Back up now* and download backups there.
+Copy them off the host, for example with a transfer job.
+
 What to back up:
 
 | Item | Where | Notes |
@@ -360,13 +414,14 @@ sudo systemctl start catherium
 | `/etc/catherium/catherium.toml` | configuration ([example](../deploy/config/catherium.example.toml)) |
 | `/etc/catherium/credentials/` | app key and optional unseal credential (root only) |
 | `/var/lib/catherium/catherium.db` | SQLite database (WAL) |
-| `/var/backups/catherium/` | pre-update backups |
+| `/var/backups/catherium/` | daily and pre-update backups |
 
 ### Ports
 
 | Port | Direction | Purpose |
 |---|---|---|
-| 8443/tcp | inbound | web UI (HTTPS) |
+| 8443/tcp | inbound | web UI (HTTPS) and REST API |
+| 80/tcp | inbound | only during ACME http-01 validation |
 | 22/tcp (or custom) | outbound | SSH to managed systems |
 | 22/tcp (or custom) | between systems | only for direct (rsync) transfers: from the source to the destination |
 | 161/udp | outbound | SNMP to systems with SNMP enabled |

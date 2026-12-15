@@ -5,7 +5,7 @@
   <span class="muted">{{.Data.Label}} · {{if $s.SSHEnabled}}{{$s.Target}}{{else}}{{$s.Address}}{{end}}{{with $s.SNMPVersion}} · SNMP v{{.}}{{end}} · last contact {{ago $s.LastSeen}}</span></div>
   <div class="btn-row">
     <form method="post" action="/systems/{{$s.ID}}/refresh"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn">Refresh now</button></form>
-    {{if $s.SSHEnabled}}<a class="btn" href="/systems/{{$s.ID}}/terminal">Terminal</a><a class="btn" href="/jobs/new?kind=command&amp;system={{$s.ID}}">Run command</a><a class="btn" href="/systems/{{$s.ID}}/setup">Setup command</a>{{end}}
+    {{if $s.SSHEnabled}}<a class="btn" href="/systems/{{$s.ID}}/terminal">Terminal</a><a class="btn" href="/systems/{{$s.ID}}/files">Files</a><a class="btn" href="/jobs/new?kind=command&amp;system={{$s.ID}}">Run command</a><a class="btn" href="/systems/{{$s.ID}}/setup">Setup command</a>{{end}}
     <a class="btn" href="/systems/{{$s.ID}}/edit">Edit</a>
   </div>
 </div>

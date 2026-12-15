@@ -182,6 +182,14 @@ streams it over the two SSH connections into `tar` on the destination.
 - Always copies everything; the data passes through Catherium's network
   connection (but is not stored on its disk).
 
+**Buffer on Catherium** (option of relay transfers): the archive is first
+written completely to a temporary file in Catherium's temporary directory
+(*Settings › Temporary directory*, e.g. `/mnt/tmp`) and then sent to the
+destination. Use it when the destination is slow or only reachable later
+in the run, or to keep the source's read phase short. Catherium logs the
+directory and its free space, stops before the disk is full (it keeps 5 %
+of the file system, at most 1 GiB, free) and deletes the file afterwards.
+
 ### Direct with rsync
 
 The source connects to the destination itself and runs `rsync -a`:

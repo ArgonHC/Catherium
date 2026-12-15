@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/subtle"
 	"net"
 	"net/http"
 	"net/url"
@@ -35,6 +36,12 @@ type session struct {
 	totpExpires time.Time
 	// recovery codes to show once after enrolment
 	codes []string
+	// API token to show once after creation
+	newToken string
+	// pending WebAuthn ceremony (single use)
+	waChallenge []byte
+	waPurpose   string
+	waExpires   time.Time
 }
 
 func (s *session) setFlash(msg string, isErr bool) {
@@ -195,18 +202,32 @@ func (s *Server) secure(next http.Handler) http.Handler {
 			http.Error(w, "too many requests, slow down", http.StatusTooManyRequests)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			// Token-authenticated, no cookies: no session and no CSRF.
+			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+			next.ServeHTTP(w, r)
+			return
+		}
 		sess := s.sessions.get(r, r.URL.Path != "/events")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if !s.sameOrigin(r) {
 				http.Error(w, "cross-origin request blocked", http.StatusForbidden)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-			if err := r.ParseMultipartForm(1 << 20); err != nil && err != http.ErrNotMultipart {
-				http.Error(w, "bad request", http.StatusBadRequest)
-				return
+			token := ""
+			if streamingUpload(r) {
+				// File uploads are streamed by their handler (no size limit
+				// here, no parsing); the token comes in the URL.
+				token = r.URL.Query().Get("csrf")
+			} else {
+				r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+				if err := r.ParseMultipartForm(1 << 20); err != nil && err != http.ErrNotMultipart {
+					http.Error(w, "bad request", http.StatusBadRequest)
+					return
+				}
+				token = r.PostFormValue("csrf")
 			}
-			if sess == nil || r.PostFormValue("csrf") == "" || r.PostFormValue("csrf") != sess.CSRF {
+			if sess == nil || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(sess.CSRF)) != 1 {
 				http.Error(w, "invalid or expired form: reload the page and try again", http.StatusForbidden)
 				return
 			}
@@ -355,4 +376,10 @@ func (st *sessionStore) alive(s *session, activity bool) bool {
 		s.LastSeen = now
 	}
 	return true
+}
+
+// streamingUpload matches POST /systems/{id}/files/upload.
+func streamingUpload(r *http.Request) bool {
+	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	return r.Method == http.MethodPost && len(p) == 4 && p[0] == "systems" && p[2] == "files" && p[3] == "upload"
 }

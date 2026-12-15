@@ -15,6 +15,58 @@
   <button type="button" class="btn small" data-copy="#pubkey">Copy</button>
 </form>
 
+<form method="post" action="/settings/storage" class="card" id="storage">
+  <h2>Temporary directory</h2>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <p>Catherium buffers file uploads of the file browser and relay transfers with "Buffer on Catherium" here. Files are private to the service and removed after use (leftovers after a day). Normal relay and direct transfers do not use it.</p>
+  <div class="form-grid">
+    <label class="field">Directory <span class="muted small">(empty: the service's private /tmp)</span><input name="temp_dir" value="{{.Data.Settings.TempDir}}" placeholder="/mnt/tmp" maxlength="1024" class="mono"></label>
+    <div class="field">Status
+      {{with .Data.Spool}}{{if .Err}}<span class="text-bad small">{{.Err}}</span>{{else}}<span class="small"><span class="badge ok">writable</span> {{.Info.Path}} · {{bytes .Info.Free}} free of {{bytes .Info.Total}}</span>{{end}}{{end}}
+    </div>
+  </div>
+  <button class="btn primary">Save</button>
+  <details>
+    <summary>Using a directory such as /mnt/tmp</summary>
+    <p>The systemd service may only write to a few paths. Create the directory and allow it once (replace <code>/mnt/tmp</code> with your path; paths under <code>/home</code> are not possible because of <code>ProtectHome</code>):</p>
+    <pre class="script" id="tmp-dropin">sudo install -d -o catherium -g catherium -m 0700 {{or .Data.Settings.TempDir "/mnt/tmp"}}
+sudo mkdir -p /etc/systemd/system/catherium.service.d
+printf '[Service]\nReadWritePaths={{or .Data.Settings.TempDir "/mnt/tmp"}}\n' | sudo tee /etc/systemd/system/catherium.service.d/tempdir.conf
+sudo systemctl daemon-reload &amp;&amp; sudo systemctl restart catherium</pre>
+    <button type="button" class="btn small" data-copy="#tmp-dropin">Copy commands</button>
+    <p class="muted small">After the restart, unseal Catherium (unless automatic unseal is set up), then save the directory here. Catherium checks that it can write to it.</p>
+  </details>
+</form>
+
+<section class="card" id="backups">
+  <h2>Backups</h2>
+  <p>Catherium copies its database every day to <span class="mono">{{.Data.Backup.Dir}}</span> and keeps the newest copies. Stored secrets stay encrypted in the copy: to restore you also need the app key (<span class="mono">/etc/catherium/credentials/</span>) and your unseal passphrase or recovery key. Copy backups off this host, for example with a transfer job.</p>
+  {{with .Data.Backup}}
+  <dl class="kv">
+    <dt>Last backup</dt><dd>{{if .Last.IsZero}}{{with .Files}}{{datetime (index . 0).Time}}{{else}}none yet{{end}}{{else}}{{datetime .Last}}{{end}}{{with .Err}} <span class="badge bad">failed</span> <span class="text-bad small">{{.}}</span>{{end}}</dd>
+  </dl>
+  {{end}}
+  <form method="post" action="/settings/backups">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="form-grid">
+      <label class="check"><input type="checkbox" name="enabled" {{if .Data.Settings.Backup.Enabled}}checked{{end}}> <span>Daily backup</span></label>
+      <label class="field">At (hour, local time)<input type="number" name="hour" min="0" max="23" value="{{.Data.Settings.Backup.Hour}}"></label>
+      <label class="field">Keep<input type="number" name="keep" min="1" max="365" value="{{.Data.Settings.Backup.Keep}}"></label>
+      <label class="field">Directory<input name="dir" value="{{.Data.Backup.Dir}}" class="mono" maxlength="1024"></label>
+    </div>
+    <button class="btn primary">Save</button>
+  </form>
+  <form method="post" action="/settings/backups/run" class="btn-row"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small">Back up now</button></form>
+  {{with .Data.Backup.ListErr}}<p class="text-bad small">Cannot read the backup directory: {{.}}</p>{{end}}
+  {{with .Data.Backup.Files}}
+  <table class="data compact"><thead><tr><th>File</th><th>Size</th><th>Written</th><th></th></tr></thead><tbody>
+  {{range .}}<tr><td class="mono small">{{.Name}}{{if .Update}} <span class="badge">before update</span>{{else if not .Auto}} <span class="badge">kept</span>{{end}}</td><td class="small">{{bytes .Size}}</td><td class="small">{{datetime .Time}}</td>
+    <td><a class="btn small" href="/settings/backups/{{.Name}}">Download</a></td></tr>{{end}}
+  </tbody></table>
+  <p class="muted small">Only daily backups are deleted automatically. Downloading asks you to confirm it's you.</p>
+  {{end}}
+</section>
+
 <section class="card" id="tls">
   <h2>HTTPS certificate</h2>
   {{with .Data.TLS}}
@@ -44,6 +96,36 @@
       </details>
       <button class="btn primary">Install certificate</button>
     </form>
+  </details>
+  <details id="acme" {{if .Data.Settings.ACME.Enabled}}open{{end}}>
+    <summary><strong>Automatic certificate (ACME)</strong>{{if .Data.Settings.ACME.Enabled}} <span class="badge ok">on</span>{{end}}</summary>
+    <p>Catherium can request and renew its certificate from an ACME CA: Let's Encrypt for public names, or an internal CA such as Iridium or step-ca. Renewal starts when a third of the lifetime is left; a failed renewal keeps the current certificate and raises an alert.</p>
+    {{with .Data.ACME}}
+    <dl class="kv">
+      <dt>Last request</dt><dd>{{if .Running}}<span class="badge warn">running</span> {{.Progress}}{{else if .LastTry.IsZero}}none since the start{{else}}{{datetime .LastTry}} {{if .Err}}<span class="badge bad">failed</span> <span class="text-bad small">{{.Err}}</span>{{else}}<span class="badge ok">ok</span>{{end}}{{end}}</dd>
+    </dl>
+    {{end}}
+    <form method="post" action="/settings/acme">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{with .Data.Settings.ACME}}
+      <label class="check"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> <span>Request the certificate automatically</span></label>
+      <div class="form-grid">
+        <label class="field span2">ACME directory URL<input name="directory_url" value="{{.DirectoryURL}}" class="mono" placeholder="https://ca.example.internal/acme/directory" maxlength="1024"></label>
+        <label class="field">Contact email <span class="muted small">(optional)</span><input name="email" type="email" value="{{.Email}}" maxlength="254"></label>
+        <label class="field">Challenge<select name="challenge">
+          <option value="http-01" {{if ne .ChallengeType "tls-alpn-01"}}selected{{end}}>http-01 (CA connects to port 80)</option>
+          <option value="tls-alpn-01" {{if eq .ChallengeType "tls-alpn-01"}}selected{{end}}>tls-alpn-01 (CA connects to port 443)</option>
+        </select></label>
+        <label class="field" data-show="challenge=http-01">Listen address for http-01<input name="http_addr" value="{{.Listen}}" class="mono" maxlength="64"></label>
+        <label class="field span2">Root certificates of the CA (PEM) <span class="muted small">(only for an internal CA whose root this host does not trust)</span><textarea name="root_cas" rows="3" class="mono" spellcheck="false">{{.RootCAs}}</textarea></label>
+        <label class="field">EAB key ID <span class="muted small">(if the CA requires external account binding)</span><input name="eab_kid" value="{{.EABKeyID}}" class="mono" maxlength="256" autocomplete="off"></label>
+      {{end}}
+        <label class="field">EAB HMAC key (base64url) <span class="muted small">{{if .Data.HasEAB}}(stored: leave empty to keep){{end}}</span><input name="eab_hmac" type="password" autocomplete="off" class="mono"></label>
+      </div>
+      <p class="muted small">http-01 opens the listen address only while the CA validates. tls-alpn-01 works only if the CA reaches Catherium's HTTPS port as port 443. The certificate covers <strong>{{join .Data.Hosts ", "}}</strong>.</p>
+      <button class="btn primary">Save</button>
+    </form>
+    {{if .Data.Settings.ACME.Enabled}}<form method="post" action="/settings/acme/run" class="btn-row"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small">Request certificate now</button></form>{{end}}
   </details>
   {{if not .Data.TLS.SelfSigned}}
   <form method="post" action="/settings/tls/self-signed" data-confirm="Replace the installed certificate with a self-signed one?"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small">Switch back to a self-signed certificate</button></form>

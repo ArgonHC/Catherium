@@ -8,4 +8,12 @@
   <label class="field">Authenticator code<input name="code" autocomplete="one-time-code" inputmode="numeric" required maxlength="20"></label>
   <button class="btn primary wide">Confirm</button>
 </form>
+{{if .Data.HasPasskeys}}
+<form class="card narrow" data-passkey="reauth" action="/reauth/passkey" hidden>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="next" value="{{.Data.Next}}">
+  <button class="btn wide">Confirm with a passkey</button>
+  <p class="muted small" data-passkey-msg role="status"></p>
+</form>
+{{end}}
 {{end}}

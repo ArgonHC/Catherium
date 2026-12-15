@@ -15,6 +15,7 @@ import (
 
 	"github.com/ArgonHC/Catherium/internal/core"
 	"github.com/ArgonHC/Catherium/internal/pkgmgr"
+	"github.com/ArgonHC/Catherium/internal/spool"
 	"github.com/ArgonHC/Catherium/internal/sshx"
 )
 
@@ -22,6 +23,7 @@ import (
 const (
 	TriggerManual   = "manual"
 	TriggerSchedule = "schedule"
+	TriggerAPI      = "api"
 )
 
 // Runner executes jobs.
@@ -36,6 +38,7 @@ type Runner struct {
 	MaxOutput   int           // bytes of output kept per system
 	CheckLimit  time.Duration // time limit of one update check
 	OnFinish    func()        // called after a run or check (e.g. to re-evaluate alerts)
+	TempDir     func() string // Catherium's temporary directory for buffered transfers
 	Now         func() time.Time
 	checkSem    chan struct{}
 	baseMu      sync.Mutex
@@ -118,6 +121,9 @@ func (r *Runner) Tick() {
 		r.lastPruning = now
 		if err := r.Core.PruneRuns(now.Add(-r.Retain)); err != nil {
 			r.Log.Error("jobs: pruning history", "err", err)
+		}
+		if r.TempDir != nil {
+			spool.Cleanup(r.TempDir(), 24*time.Hour)
 		}
 	}
 }

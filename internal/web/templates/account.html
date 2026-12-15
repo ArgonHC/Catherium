@@ -14,12 +14,65 @@
     </div>
     <p class="muted small">To move TOTP to a new phone, ask another user to reset your two-factor authentication, or sign in with a recovery code and have it reset.</p>
   </section>
+  <section class="card" id="passkeys">
+    <h2>Passkeys</h2>
+    <p class="muted small">A passkey signs you in without password and code: your device checks your fingerprint, face or PIN. It works only at <span class="mono">{{.Data.RPID}}</span>.</p>
+    {{if .Data.Passkeys}}
+    <table class="data compact"><thead><tr><th>Name</th><th>Added</th><th>Last used</th><th></th></tr></thead><tbody>
+    {{range .Data.Passkeys}}<tr>
+      <td>{{.Name}}{{if .Backup}} <span class="badge">synced</span>{{end}}</td>
+      <td class="small">{{datetime .Created}}</td>
+      <td class="small">{{if .LastUsed.IsZero}}never{{else}}{{ago .LastUsed}}{{end}}</td>
+      <td><details class="inline-menu"><summary class="btn small">More</summary><div class="menu">
+        <form method="post" action="/account/passkeys/{{.IDString}}/rename" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input name="name" value="{{.Name}}" maxlength="64" required aria-label="New name"><button class="btn small">Rename</button></form>
+        <form method="post" action="/account/passkeys/{{.IDString}}/delete" data-confirm="Remove the passkey {{.Name}}? Also delete it on the device."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Remove</button></form>
+      </div></details></td>
+    </tr>{{end}}
+    </tbody></table>
+    {{end}}
+    <form class="inline" data-passkey="register" action="/account/passkeys" hidden>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input name="name" placeholder="Name, e.g. Laptop" maxlength="64" aria-label="Passkey name">
+      <button class="btn">Add passkey</button>
+    </form>
+    <p class="muted small" data-passkey-msg role="status"></p>
+    <noscript><p class="muted small">Passkeys need JavaScript.</p></noscript>
+  </section>
   <section class="card">
     <h2>Active sessions</h2>
     <table class="data compact"><thead><tr><th>Address</th><th>Started</th><th>Last activity</th></tr></thead><tbody>
     {{range .Data.Sessions}}<tr><td class="mono small">{{.IP}}{{if .Current}} <span class="badge ok">this one</span>{{end}}<div class="muted tiny wrap">{{.Agent}}</div></td><td class="small">{{datetime .Created}}</td><td class="small">{{ago .LastSeen}}</td></tr>{{end}}
     </tbody></table>
     <form method="post" action="/account/sessions/revoke"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn small">Sign out all other sessions</button></form>
+  </section>
+  <section class="card span2" id="api">
+    <h2>API tokens</h2>
+    <p class="muted small">Tokens give scripts and tools like Home Assistant access to the <a href="https://github.com/ArgonHC/Catherium/blob/main/docs/API.md">REST API</a> with your account. Send them as <span class="mono">Authorization: Bearer …</span>.</p>
+    {{with .Data.NewToken}}
+    <div class="flash info">
+      <p><strong>Copy the token now.</strong> It is shown only once.</p>
+      <pre class="mono wrap" id="new-token">{{.}}</pre>
+      <button type="button" class="btn small" data-copy="#new-token">Copy</button>
+      <p class="muted small">Test: <span class="mono">curl -H "Authorization: Bearer $TOKEN" {{$.Data.BaseURL}}/api/v1/systems</span></p>
+    </div>
+    {{end}}
+    {{if .Data.Tokens}}
+    <table class="data compact"><thead><tr><th>Name</th><th>Scope</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>
+    {{range .Data.Tokens}}<tr>
+      <td>{{.Name}}</td><td class="mono small">{{.Scope}}</td><td class="small">{{datetime .Created}}</td>
+      <td class="small">{{if .Expires.IsZero}}never{{else if .Expired}}<span class="badge bad">expired</span>{{else}}{{datetime .Expires}}{{end}}</td>
+      <td class="small">{{if .LastUsed.IsZero}}never{{else}}{{ago .LastUsed}} <span class="mono muted">{{.LastIP}}</span>{{end}}</td>
+      <td><form method="post" action="/account/api-tokens/{{.ID}}/delete" data-confirm="Revoke the token {{.Name}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger">Revoke</button></form></td>
+    </tr>{{end}}
+    </tbody></table>
+    {{end}}
+    <form method="post" action="/account/api-tokens" class="row-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field">Name<input name="name" required maxlength="64" placeholder="e.g. Home Assistant"></label>
+      <label class="field">Scope<select name="scope">{{range .Data.Scopes}}<option value="{{.Name}}">{{.Title}}</option>{{end}}</select></label>
+      <label class="field">Valid for<select name="days"><option value="30">30 days</option><option value="90">90 days</option><option value="365" selected>1 year</option><option value="0">no expiry</option></select></label>
+      <button class="btn">Create token</button>
+    </form>
   </section>
 </div>
 {{end}}

@@ -24,7 +24,14 @@ type Config struct {
 	Syslog  Syslog  `toml:"syslog"`
 	Updates Updates `toml:"updates"`
 	Jobs    Jobs    `toml:"jobs"`
+	Files   Files   `toml:"files"`
 	Log     Log     `toml:"log"`
+}
+
+// Files controls the file browser.
+type Files struct {
+	MaxUploadMB int `toml:"max_upload_mb"` // per file
+	MaxEditKB   int `toml:"max_edit_kb"`   // text files shown and edited in the browser
 }
 
 // Jobs controls jobs, package update checks and transfers.
@@ -117,6 +124,7 @@ func Default() *Config {
 			History5m: Duration{30 * 24 * time.Hour}, History1h: Duration{400 * 24 * time.Hour}, SNMPTimeout: Duration{5 * time.Second}},
 		Syslog:  Syslog{Enabled: true, UDP: ":514", TCP: ":514", Retain: Duration{30 * 24 * time.Hour}, Rate: 200, MaxSize: 8192},
 		Updates: Updates{Check: true, Repo: "ArgonHC/Catherium"},
+		Files:   Files{MaxUploadMB: 10240, MaxEditKB: 1024},
 		Jobs:    Jobs{Workers: 4, UpdateCheck: Duration{6 * time.Hour}, Retain: Duration{90 * 24 * time.Hour}, MaxOutput: 256 << 10},
 		Log:     Log{Level: "info"},
 	}
@@ -204,6 +212,12 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("syslog.allow: %q is neither an IP address nor a CIDR", p))
 			}
 		}
+	}
+	if c.Files.MaxUploadMB < 1 || c.Files.MaxUploadMB > 1<<20 {
+		errs = append(errs, errors.New("files.max_upload_mb must be between 1 and 1048576"))
+	}
+	if c.Files.MaxEditKB < 1 || c.Files.MaxEditKB > 16384 {
+		errs = append(errs, errors.New("files.max_edit_kb must be between 1 and 16384"))
 	}
 	if c.Jobs.Workers < 1 || c.Jobs.Workers > 64 {
 		errs = append(errs, errors.New("jobs.workers must be between 1 and 64"))

@@ -1,11 +1,15 @@
 package core
 
 import (
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
+
+	"github.com/ArgonHC/Catherium/internal/spool"
 )
 
 // Settings are changed in the web UI and stored in the database.
@@ -17,6 +21,106 @@ type Settings struct {
 	SourceAddresses string `json:"source_addresses"`
 	// Thresholds for alerts.
 	Thresholds Thresholds `json:"thresholds"`
+	// TempDir buffers uploads and buffered relay transfers ("" = the
+	// service's private /tmp).
+	TempDir string `json:"temp_dir,omitempty"`
+	// Backup schedules daily database backups.
+	Backup BackupSettings `json:"backup"`
+	// ACME requests Catherium's HTTPS certificate automatically.
+	ACME ACMESettings `json:"acme"`
+}
+
+// ACME challenge types.
+const (
+	ChallengeHTTP01    = "http-01"
+	ChallengeTLSALPN01 = "tls-alpn-01"
+)
+
+// ACMESettings configure the ACME client (RFC 8555), for example for
+// Let's Encrypt or an internal CA such as Iridium or step-ca.
+type ACMESettings struct {
+	Enabled      bool   `json:"enabled"`
+	DirectoryURL string `json:"directory_url,omitempty"`
+	Email        string `json:"email,omitempty"`
+	Challenge    string `json:"challenge,omitempty"` // http-01 (default) or tls-alpn-01
+	HTTPAddr     string `json:"http_addr,omitempty"` // listener for http-01, default ":80"
+	RootCAs      string `json:"root_cas,omitempty"`  // extra PEM roots to trust the ACME server
+	EABKeyID     string `json:"eab_kid,omitempty"`   // external account binding key ID
+}
+
+// ChallengeType returns the effective challenge.
+func (a ACMESettings) ChallengeType() string {
+	if a.Challenge == "" {
+		return ChallengeHTTP01
+	}
+	return a.Challenge
+}
+
+// Listen returns the effective http-01 listen address.
+func (a ACMESettings) Listen() string {
+	if a.HTTPAddr == "" {
+		return ":80"
+	}
+	return a.HTTPAddr
+}
+
+// Validate checks the ACME settings.
+func (a ACMESettings) Validate() error {
+	if !a.Enabled && a.DirectoryURL == "" {
+		return nil
+	}
+	u, err := url.Parse(a.DirectoryURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("the ACME directory URL must be an https:// URL")
+	}
+	if a.Email != "" && (!strings.Contains(a.Email, "@") || strings.ContainsAny(a.Email, " <>,\n")) {
+		return errors.New("invalid contact email address")
+	}
+	if a.Challenge != "" && a.Challenge != ChallengeHTTP01 && a.Challenge != ChallengeTLSALPN01 {
+		return errors.New("unknown challenge type")
+	}
+	if a.HTTPAddr != "" {
+		if _, _, err := net.SplitHostPort(a.HTTPAddr); err != nil {
+			return errors.New("the http-01 listen address must look like :80 or 192.0.2.10:80")
+		}
+	}
+	if strings.TrimSpace(a.RootCAs) != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(a.RootCAs)) {
+		return errors.New("the root certificates are not valid PEM")
+	}
+	if len(a.EABKeyID) > 256 {
+		return errors.New("the EAB key ID is too long")
+	}
+	return nil
+}
+
+// BackupSettings control the scheduled database backup.
+type BackupSettings struct {
+	Enabled bool   `json:"enabled"`
+	Hour    int    `json:"hour"` // local time
+	Keep    int    `json:"keep"`
+	Dir     string `json:"dir,omitempty"` // "" = /var/backups/catherium
+}
+
+// DefaultBackupDir is created by install.sh.
+const DefaultBackupDir = "/var/backups/catherium"
+
+// BackupDir returns the effective directory.
+func (b BackupSettings) BackupDir() string {
+	if b.Dir == "" {
+		return DefaultBackupDir
+	}
+	return b.Dir
+}
+
+// Validate checks the backup settings.
+func (b BackupSettings) Validate() error {
+	if b.Hour < 0 || b.Hour > 23 {
+		return errors.New("backup hour: 0–23")
+	}
+	if b.Keep < 1 || b.Keep > 365 {
+		return errors.New("keep 1–365 backups")
+	}
+	return spool.ValidPath(b.Dir)
 }
 
 // Thresholds decide when an alert fires. A warning value of 0 disables a check.
@@ -70,7 +174,7 @@ func (t Thresholds) Validate() error {
 
 // DefaultSettings returns the settings of a new installation.
 func DefaultSettings() Settings {
-	return Settings{ServiceUser: "catherium", Thresholds: DefaultThresholds()}
+	return Settings{ServiceUser: "catherium", Thresholds: DefaultThresholds(), Backup: BackupSettings{Enabled: true, Hour: 3, Keep: 14}}
 }
 
 // Settings returns the current settings.
@@ -85,6 +189,15 @@ func (c *Core) Settings() Settings {
 // Validate checks the settings.
 func (s Settings) Validate() error {
 	if err := s.Thresholds.Validate(); err != nil {
+		return err
+	}
+	if err := spool.ValidPath(s.TempDir); err != nil {
+		return err
+	}
+	if err := s.Backup.Validate(); err != nil {
+		return err
+	}
+	if err := s.ACME.Validate(); err != nil {
 		return err
 	}
 	if !unixNameRe.MatchString(s.ServiceUser) {
@@ -119,6 +232,6 @@ func (c *Core) SaveSettings(actor Actor, s Settings) error {
 		b, _ := json.Marshal(s)
 		err = setMeta(c.DB, metaSettings, b)
 	}
-	c.Audit(actor, "settings.save", "", fmt.Sprintf("service user %q, source addresses %q, thresholds %+v", s.ServiceUser, s.SourceAddresses, s.Thresholds), err)
+	c.Audit(actor, "settings.save", "", fmt.Sprintf("service user %q, source addresses %q, temp dir %q, backup %+v, acme %v %q %s, thresholds %+v", s.ServiceUser, s.SourceAddresses, s.TempDir, s.Backup, s.ACME.Enabled, s.ACME.DirectoryURL, s.ACME.ChallengeType(), s.Thresholds), err)
 	return err
 }

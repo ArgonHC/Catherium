@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,10 @@ import (
 
 // Manager serves the current certificate and swaps it without a restart.
 type Manager struct {
+	// ALPNChallenge returns the tls-alpn-01 certificate for a server name
+	// while an ACME validation is pending (nil otherwise).
+	ALPNChallenge func(serverName string) *tls.Certificate
+
 	core  *core.Core
 	hosts []string
 	mu    sync.RWMutex
@@ -108,6 +113,15 @@ func (m *Manager) TLSConfig() *tls.Config {
 	return &tls.Config{
 		MinVersion:     tls.VersionTLS12,
 		GetCertificate: m.GetCertificate,
+		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+			if m.ALPNChallenge == nil || !slices.Contains(h.SupportedProtos, "acme-tls/1") {
+				return nil, nil
+			}
+			if c := m.ALPNChallenge(h.ServerName); c != nil {
+				return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*c}, NextProtos: []string{"acme-tls/1"}}, nil
+			}
+			return nil, nil
+		},
 		CipherSuites: []uint16{
 			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
 			tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,

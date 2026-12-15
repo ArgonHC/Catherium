@@ -13,6 +13,7 @@
   <a href="docs/INSTALL.md">Installation</a> ·
   <a href="docs/SYSTEMS.md">Adding systems</a> ·
   <a href="docs/UPDATES.md">Updates &amp; jobs</a> ·
+  <a href="docs/API.md">REST API</a> ·
   <a href="docs/HARDENING.md">Hardening</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="SECURITY.md">Security</a> ·
@@ -32,15 +33,27 @@ It runs as a single Go binary with a hardened systemd unit on Debian,
 Ubuntu, Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, CentOS Stream,
 openSUSE Leap and SLES — no Docker, no database server, no runtime.
 
-> **Status:** 0.4. Login, TLS, the system inventory, long-term graphs,
-> SNMP, alerts with notifications, a syslog server, a web SSH terminal,
-> network tools, package updates, scheduled jobs and file transfers work;
-> a file browser, passkeys and an API follow (see the [roadmap](#roadmap)).
+> **Status:** 0.5. Login with TOTP or passkeys, TLS with ACME, the system
+> inventory, long-term graphs, SNMP, alerts with notifications, a syslog
+> server, a web SSH terminal, network tools, package updates, scheduled jobs,
+> file transfers, a file browser, a REST API and scheduled backups work; 1.0
+> brings an external review (see the [roadmap](#roadmap)).
 > Not independently audited yet. Read [SECURITY.md](SECURITY.md) before relying on it.
 
 ## Features
 
-**New in 0.4: updates, jobs, file transfers**
+**New in 0.5: files, passkeys, API, backups, ACME**
+- **File browser** over SFTP: browse, upload (streamed, buffered in a
+  configurable temporary directory such as `/mnt/tmp`), download files and
+  folders, edit text files, rename, delete.
+- **Passkeys** (WebAuthn) for sign-in and step-up confirmation.
+- **REST API** with scoped, expiring personal tokens, e.g. for Home
+  Assistant: [docs/API.md](docs/API.md).
+- **Scheduled backups** of the database with retention and download.
+- **ACME client**: Catherium requests and renews its own certificate from
+  Let's Encrypt or an internal CA (Iridium, step-ca).
+
+**0.4: updates, jobs, file transfers**
 - **Update manager** for apt, dnf/yum, zypper and apk: available and
   security updates of all systems at a glance, "reboot required", install
   on one or all systems with live output. Root rights are limited to one
@@ -163,8 +176,8 @@ system. Details: [docs/INSTALL.md](docs/INSTALL.md).
 | 0.1 | Foundation: login with TOTP, systems over SSH, dashboard, detail view, TLS, audit, installer |
 | 0.2 | Monitoring: longer metric history, per-NIC/VLAN graphs, disk IO, SNMP (QNAP TS-932PX first), alerts, notification center (e-mail, webhooks, ntfy, Gotify) with rules |
 | 0.3 | Syslog server, web SSH terminal, debugging tools (ping, traceroute, DNS, port, TLS) |
-| **0.4** | Update manager (apt, dnf, zypper, apk) with a narrow sudoers allowlist, job manager (one-off and scheduled), file transfer between systems (relay or direct rsync) |
-| 0.5 | File browser, passkeys (WebAuthn), REST API, backups, ACME client |
+| 0.4 | Update manager (apt, dnf, zypper, apk) with a narrow sudoers allowlist, job manager (one-off and scheduled), file transfer between systems (relay or direct rsync) |
+| **0.5** | File browser, passkeys (WebAuthn), REST API, backups, ACME client |
 | 1.0 | External security review |
 
 ## Building from source

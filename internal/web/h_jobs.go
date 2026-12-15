@@ -51,7 +51,7 @@ func jobFromForm(r *http.Request) core.Job {
 		Spec: core.JobSpec{
 			Command: f.Get("command"), SecurityOnly: f.Get("security_only") == "on", RebootIfNeeded: f.Get("reboot_if_needed") == "on",
 			Source: f.Get("source"), SourcePath: f.Get("source_path"), Dest: f.Get("dest"), DestPath: f.Get("dest_path"),
-			Mode: f.Get("mode"), Delete: f.Get("delete") == "on",
+			Mode: f.Get("mode"), Delete: f.Get("delete") == "on", Buffer: f.Get("buffer") == "on" && f.Get("mode") == core.TransferRelay,
 		},
 		Targets: core.JobTargets{All: f.Get("all") == "on", Systems: f["systems"], Tags: strings.FieldsFunc(f.Get("tags"), func(r rune) bool { return r == ',' || r == ' ' })},
 	}

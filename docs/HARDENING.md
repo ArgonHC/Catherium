@@ -132,6 +132,33 @@ their reach small:
   system. Do not add the user to privileged groups (`docker`, `disk`,
   `wheel`, `sudo`) unless you accept that Catherium can use them.
 
+### Files, API, passkeys, backups and ACME
+
+- The file browser works with the `catherium` user's rights on each system
+  (SFTP). Downloads, uploads, edits, renames and deletions are audited;
+  editing and deleting need a fresh confirmation. Uploads are written to a
+  temporary file on the Catherium server (mode 0600, removed afterwards,
+  leftovers after a day) and then atomically renamed on the target.
+- API tokens act with the rights of the user who created them, within
+  their scope: `read` sees everything Catherium shows, `run` starts saved
+  update jobs, `run-all` also starts saved command, transfer and reboot jobs.
+  Use `read` where possible, set an expiry, keep one token per client and
+  revoke unused ones (*Account › API tokens* shows the last use and
+  address). Tokens are stored as SHA-256 hashes; creating one needs a fresh
+  confirmation. The API ignores cookies, so CSRF does not apply; it is rate
+  limited and failed authentications are throttled per address.
+- Passkeys replace password and TOTP and require user verification on the
+  device (PIN or biometrics). They are bound to the host name of
+  `base_url`. A signature counter going backwards (cloned authenticator)
+  blocks the login. Resetting a user removes their passkeys and tokens.
+- Backups contain everything in the database; secrets in it stay encrypted
+  with the master key or the app key. Keep the app key and the recovery key
+  separate from the backups. Downloading a backup needs a fresh
+  confirmation and is audited.
+- ACME: the account key and an EAB HMAC key are stored encrypted with the
+  app key. With http-01, Catherium briefly listens on port 80 and answers
+  only the challenge path.
+
 ### Syslog, terminal and network tools
 
 - The syslog receiver accepts only managed systems and the networks in

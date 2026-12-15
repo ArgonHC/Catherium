@@ -244,6 +244,14 @@ func (l *Limiter) Allow(key string) bool {
 	return w.n <= l.max
 }
 
+// Blocked reports whether key is over the limit, without recording an event.
+func (l *Limiter) Blocked(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w := l.hits[key]
+	return w != nil && time.Since(w.start) <= l.window && w.n >= l.max
+}
+
 // Reset clears the counter for key.
 func (l *Limiter) Reset(key string) {
 	l.mu.Lock()

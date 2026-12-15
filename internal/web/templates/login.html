@@ -7,4 +7,10 @@
   <label class="field">Password<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
   <button class="btn primary wide">Sign in</button>
 </form>
+<form class="card narrow" data-passkey="login" action="/login/passkey" hidden>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="next" value="{{.Data.Next}}">
+  <button class="btn wide">Sign in with a passkey</button>
+  <p class="muted small" data-passkey-msg role="status"></p>
+</form>
 {{end}}

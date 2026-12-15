@@ -282,8 +282,8 @@ func (c *Core) VerifyPassword(userID, password string) bool {
 	return ok
 }
 
-// ResetUser sets a new initial password, clears TOTP and unlocks the
-// account; the user enrols again at the next login.
+// ResetUser sets a new initial password, clears TOTP, passkeys and API
+// tokens and unlocks the account; the user enrols again at the next login.
 func (c *Core) ResetUser(actor Actor, userID, password string) error {
 	u, err := c.User(userID)
 	if err != nil {
@@ -298,7 +298,13 @@ func (c *Core) ResetUser(actor Actor, userID, password string) error {
 	}
 	_, err = c.DB.Exec(`UPDATE users SET password_hash = ?, must_change_password = 1, totp_secret = NULL, totp_enabled = 0, totp_last_step = 0,
 		recovery_hashes = '[]', failed_logins = 0, locked_until = 0 WHERE id = ?`, h, u.ID)
-	c.Audit(actor, "user.reset", u.Username, "password and TOTP reset", err)
+	if err == nil {
+		_, err = c.DB.Exec(`DELETE FROM webauthn_credentials WHERE user_id = ?`, u.ID)
+	}
+	if err == nil {
+		_, err = c.DB.Exec(`DELETE FROM api_tokens WHERE user_id = ?`, u.ID)
+	}
+	c.Audit(actor, "user.reset", u.Username, "password, TOTP, passkeys and API tokens reset", err)
 	return err
 }
 

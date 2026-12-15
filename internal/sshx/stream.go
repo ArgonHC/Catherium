@@ -80,6 +80,12 @@ func (p *Pool) session(ctx context.Context, s core.System) (*ssh.Session, error)
 // without a size limit (out decides what to keep). The error is an
 // *ssh.ExitError for a non-zero exit code.
 func (p *Pool) RunStream(ctx context.Context, s core.System, cmd string, stdin io.Reader, out io.Writer, timeout time.Duration) error {
+	w := &lockedWriter{w: out}
+	return p.RunTo(ctx, s, cmd, stdin, w, w, timeout)
+}
+
+// RunTo runs cmd with separate writers for stdout and stderr.
+func (p *Pool) RunTo(ctx context.Context, s core.System, cmd string, stdin io.Reader, stdout, stderr io.Writer, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	sess, err := p.session(ctx, s)
@@ -87,8 +93,7 @@ func (p *Pool) RunStream(ctx context.Context, s core.System, cmd string, stdin i
 		return err
 	}
 	defer sess.Close()
-	w := &lockedWriter{w: out}
-	sess.Stdout, sess.Stderr = w, w
+	sess.Stdout, sess.Stderr = stdout, stderr
 	if stdin != nil {
 		sess.Stdin = stdin
 	}

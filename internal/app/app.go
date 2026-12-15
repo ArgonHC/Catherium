@@ -18,7 +18,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ArgonHC/Catherium/internal/backup"
 	"github.com/ArgonHC/Catherium/internal/buildinfo"
+	"github.com/ArgonHC/Catherium/internal/certacme"
 	"github.com/ArgonHC/Catherium/internal/collect"
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
@@ -183,11 +185,32 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	runner := jobs.New(c, pool, log)
 	runner.Workers, runner.CheckEvery, runner.Retain, runner.MaxOutput = cfg.Jobs.Workers, cfg.Jobs.UpdateCheck.Duration, cfg.Jobs.Retain.Duration, cfg.Jobs.MaxOutput
 	runner.OnFinish = mon.Trigger
+	runner.TempDir = func() string { return c.Settings().TempDir }
+	backups := &backup.Scheduler{DB: db.DB, Log: log, Settings: func() backup.Settings {
+		b := c.Settings().Backup
+		return backup.Settings{Enabled: b.Enabled, Hour: b.Hour, Keep: b.Keep, Dir: b.BackupDir()}
+	}}
+	backups.OnResult = func(f backup.File, err error, manual bool) {
+		if manual {
+			return // the web handler audits manual backups
+		}
+		c.Audit(core.SystemActor, "backup.scheduled", f.Name, "", err)
+		mon.Trigger()
+	}
+	acmeMgr := certacme.New(c, tlsMgr, log)
+	acmeMgr.OnChange = mon.Trigger
+	mon.CertError = acmeMgr.LastError
+	mon.BackupError = func() string {
+		if _, err := backups.Status(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
 	ws, err := web.New(c, cfg, log)
 	if err != nil {
 		return err
 	}
-	ws.Pool, ws.Collector, ws.TLS, ws.Updates, ws.Monitor, ws.Jobs = pool, coll, tlsMgr, upd, mon, runner
+	ws.Pool, ws.Collector, ws.TLS, ws.Updates, ws.Monitor, ws.Jobs, ws.Backups, ws.ACME = pool, coll, tlsMgr, upd, mon, runner, backups, acmeMgr
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -227,6 +250,8 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	jobsDone := make(chan struct{})
 	go func() { runner.Run(ctx); close(jobsDone) }()
 	go maintenance(ctx, ws, upd, log)
+	go backups.Run(ctx)
+	go acmeMgr.Run(ctx)
 
 	select {
 	case <-ctx.Done():

@@ -1,10 +1,19 @@
 package web
 
 import (
+	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/ArgonHC/Catherium/internal/backup"
+	"github.com/ArgonHC/Catherium/internal/core"
+	"github.com/ArgonHC/Catherium/internal/spool"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -118,7 +127,33 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 // --- settings --------------------------------------------------------------
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
-	data := map[string]any{"Settings": s.Core.Settings(), "PublicKey": s.Core.SSHPublicKey(), "BaseURL": s.Cfg.Server.BaseURL}
+	set := s.Core.Settings()
+	data := map[string]any{"Settings": set, "PublicKey": s.Core.SSHPublicKey(), "BaseURL": s.Cfg.Server.BaseURL}
+	info, err := spool.Check(set.TempDir)
+	spoolState := map[string]any{"Info": info}
+	if err != nil {
+		spoolState["Err"] = err.Error()
+	}
+	data["Spool"] = spoolState
+	bk := map[string]any{"Dir": set.Backup.BackupDir(), "Last": time.Time{}}
+	if list, err := backup.List(set.Backup.BackupDir()); err != nil {
+		bk["ListErr"] = err.Error()
+	} else {
+		bk["Files"] = list
+	}
+	if s.Backups != nil {
+		last, err := s.Backups.Status()
+		bk["Last"] = last
+		if err != nil {
+			bk["Err"] = err.Error()
+		}
+	}
+	data["Backup"] = bk
+	if s.ACME != nil {
+		data["ACME"] = s.ACME.Status()
+	}
+	eab, _ := s.Core.ACMEEABKey()
+	data["HasEAB"] = len(eab) > 0
 	if s.TLS != nil {
 		data["TLS"] = s.TLS.Info()
 		data["Hosts"] = s.TLS.Hosts()
@@ -136,6 +171,146 @@ func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 		s.flash(r, "Settings saved. Setup commands shown from now on use the new values; systems you already set up keep their key until you run the command again.", false)
 	}
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+}
+
+func (s *Server) storagePost(w http.ResponseWriter, r *http.Request) {
+	set := s.Core.Settings()
+	set.TempDir = strings.TrimRight(strings.TrimSpace(r.PostFormValue("temp_dir")), "/")
+	if set.TempDir != "" {
+		if err := spool.ValidPath(set.TempDir); err != nil {
+			s.flashErr(r, err)
+			http.Redirect(w, r, "/settings#storage", http.StatusSeeOther)
+			return
+		}
+		if _, err := spool.Check(set.TempDir); err != nil {
+			s.flash(r, "The directory was not saved: "+err.Error(), true)
+			http.Redirect(w, r, "/settings#storage", http.StatusSeeOther)
+			return
+		}
+	}
+	if err := s.Core.SaveSettings(s.actor(r), set); err != nil {
+		s.flashErr(r, err)
+	} else {
+		s.flash(r, "Temporary directory saved.", false)
+	}
+	http.Redirect(w, r, "/settings#storage", http.StatusSeeOther)
+}
+
+func (s *Server) acmeSettingsPost(w http.ResponseWriter, r *http.Request) {
+	if !s.recentAuth(w, r) {
+		return
+	}
+	set := s.Core.Settings()
+	a := &set.ACME
+	a.Enabled = r.PostFormValue("enabled") == "on"
+	a.DirectoryURL = strings.TrimSpace(r.PostFormValue("directory_url"))
+	a.Email = strings.TrimSpace(r.PostFormValue("email"))
+	a.Challenge = r.PostFormValue("challenge")
+	a.HTTPAddr = strings.TrimSpace(r.PostFormValue("http_addr"))
+	if a.HTTPAddr == ":80" {
+		a.HTTPAddr = ""
+	}
+	a.RootCAs = strings.TrimSpace(r.PostFormValue("root_cas"))
+	a.EABKeyID = strings.TrimSpace(r.PostFormValue("eab_kid"))
+	if err := s.Core.SaveSettings(s.actor(r), set); err != nil {
+		s.flashErr(r, err)
+		http.Redirect(w, r, "/settings#acme", http.StatusSeeOther)
+		return
+	}
+	if hmac := strings.TrimSpace(r.PostFormValue("eab_hmac")); hmac != "" {
+		key, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(hmac, "="))
+		if err != nil {
+			s.flash(r, "Settings saved, but the EAB HMAC key is not base64url: it was not stored.", true)
+			http.Redirect(w, r, "/settings#acme", http.StatusSeeOther)
+			return
+		}
+		s.Core.SetACMEEABKey(s.actor(r), key)
+	} else if a.EABKeyID == "" {
+		if old, _ := s.Core.ACMEEABKey(); old != nil {
+			s.Core.SetACMEEABKey(s.actor(r), nil)
+		}
+	}
+	msg := "ACME settings saved."
+	if a.Enabled && s.ACME != nil && s.ACME.Due() {
+		s.ACME.Start(context.WithoutCancel(r.Context()), s.actor(r))
+		msg += " Requesting a certificate now: reload this page in a minute."
+	}
+	s.flash(r, msg, false)
+	http.Redirect(w, r, "/settings#acme", http.StatusSeeOther)
+}
+
+func (s *Server) acmeRun(w http.ResponseWriter, r *http.Request) {
+	if s.ACME == nil || !s.Core.Settings().ACME.Enabled {
+		s.flash(r, "Enable ACME first.", true)
+	} else if s.ACME.Start(context.WithoutCancel(r.Context()), s.actor(r)) {
+		s.flash(r, "Requesting a certificate: reload this page in a minute.", false)
+	} else {
+		s.flash(r, "A request is already running.", true)
+	}
+	http.Redirect(w, r, "/settings#acme", http.StatusSeeOther)
+}
+
+func (s *Server) backupSettingsPost(w http.ResponseWriter, r *http.Request) {
+	set := s.Core.Settings()
+	b := &set.Backup
+	b.Enabled = r.PostFormValue("enabled") == "on"
+	b.Hour, _ = strconv.Atoi(r.PostFormValue("hour"))
+	b.Keep, _ = strconv.Atoi(r.PostFormValue("keep"))
+	b.Dir = strings.TrimRight(strings.TrimSpace(r.PostFormValue("dir")), "/")
+	if b.Dir == core.DefaultBackupDir {
+		b.Dir = ""
+	}
+	if err := s.Core.SaveSettings(s.actor(r), set); err != nil {
+		s.flashErr(r, err)
+	} else {
+		s.flash(r, "Backup settings saved.", false)
+	}
+	http.Redirect(w, r, "/settings#backups", http.StatusSeeOther)
+}
+
+func (s *Server) backupRun(w http.ResponseWriter, r *http.Request) {
+	if s.Backups == nil {
+		s.fail(w, r, http.StatusServiceUnavailable, "Backups are not available.")
+		return
+	}
+	f, err := s.Backups.RunNow(true)
+	s.Core.Audit(s.actor(r), "backup.manual", f.Name, "", err)
+	if err != nil {
+		s.flash(r, "The backup failed: "+err.Error(), true)
+	} else {
+		s.flash(r, "Backup written: "+f.Name+" ("+humanBytes(f.Size)+").", false)
+	}
+	if s.Monitor != nil {
+		s.Monitor.Trigger()
+	}
+	http.Redirect(w, r, "/settings#backups", http.StatusSeeOther)
+}
+
+func (s *Server) backupDownload(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !backup.ValidName(name) {
+		s.notFound(w, r)
+		return
+	}
+	if !s.recentAuth(w, r) {
+		return
+	}
+	p := filepath.Join(s.Core.Settings().Backup.BackupDir(), name)
+	f, err := os.Open(p)
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		s.notFound(w, r)
+		return
+	}
+	s.Core.Audit(s.actor(r), "backup.download", name, "", nil)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Content-Type", "application/vnd.sqlite3")
+	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 
 func readUpload(r *http.Request, field string) []byte {

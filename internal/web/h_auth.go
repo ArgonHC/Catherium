@@ -4,10 +4,12 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ArgonHC/Catherium/internal/auth"
+	"github.com/ArgonHC/Catherium/internal/core"
 	"github.com/ArgonHC/Catherium/internal/qr"
 )
 
@@ -258,7 +260,42 @@ func (s *Server) accountPage(w http.ResponseWriter, r *http.Request) {
 	for _, x := range s.sessions.list(u.ID) {
 		list = append(list, sessionView{Current: x == cur, IP: x.IP, Agent: x.Agent, Created: x.Created, LastSeen: x.LastSeen})
 	}
-	s.render(w, r, "account", "Account", "account", map[string]any{"U": u, "Sessions": list})
+	keys, _ := s.Core.Passkeys(u.ID)
+	tokens, _ := s.Core.APITokens(u.ID)
+	cur.mu.Lock()
+	newToken := cur.newToken
+	cur.newToken = ""
+	cur.mu.Unlock()
+	s.render(w, r, "account", "Account", "account", map[string]any{"U": u, "Sessions": list, "Passkeys": keys, "RPID": s.Cfg.Host(),
+		"Tokens": tokens, "NewToken": newToken, "Scopes": core.APIScopes, "BaseURL": strings.TrimRight(s.Cfg.Server.BaseURL, "/")})
+}
+
+func (s *Server) apiTokenCreate(w http.ResponseWriter, r *http.Request) {
+	if !s.recentAuth(w, r) {
+		return
+	}
+	u, _ := s.currentUser(r)
+	days, _ := strconv.Atoi(r.PostFormValue("days"))
+	_, full, err := s.Core.CreateAPIToken(s.actor(r), u.ID, r.PostFormValue("name"), r.PostFormValue("scope"), days)
+	if err != nil {
+		s.flashErr(r, err)
+	} else {
+		sess := sessionFrom(r)
+		sess.mu.Lock()
+		sess.newToken = full
+		sess.mu.Unlock()
+	}
+	http.Redirect(w, r, "/account#api", http.StatusSeeOther)
+}
+
+func (s *Server) apiTokenDelete(w http.ResponseWriter, r *http.Request) {
+	u, _ := s.currentUser(r)
+	if err := s.Core.DeleteAPIToken(s.actor(r), u.ID, r.PathValue("id")); err != nil {
+		s.flashErr(r, err)
+	} else {
+		s.flash(r, "API token revoked.", false)
+	}
+	http.Redirect(w, r, "/account#api", http.StatusSeeOther)
 }
 
 func (s *Server) sessionsRevoke(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +309,9 @@ func (s *Server) sessionsRevoke(w http.ResponseWriter, r *http.Request) {
 // --- step-up re-authentication ------------------------------------------------
 
 func (s *Server) reauthPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "reauth", "Confirm it's you", "", map[string]any{"Next": safeNext(r.URL.Query().Get("next"))})
+	u, _ := s.currentUser(r)
+	keys, _ := s.Core.Passkeys(u.ID)
+	s.render(w, r, "reauth", "Confirm it's you", "", map[string]any{"Next": safeNext(r.URL.Query().Get("next")), "HasPasskeys": len(keys) > 0})
 }
 
 func (s *Server) reauthPost(w http.ResponseWriter, r *http.Request) {

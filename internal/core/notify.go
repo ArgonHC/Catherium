@@ -73,6 +73,8 @@ var Events = []EventInfo{
 	{"catherium.sealed", "catherium", "Catherium is sealed"},
 	{"catherium.cert", "catherium", "HTTPS certificate expires"},
 	{"catherium.update", "catherium", "Catherium update available"},
+	{"catherium.backup", "catherium", "Database backup failed"},
+	{"catherium.acme", "catherium", "Certificate renewal (ACME) failed"},
 }
 
 // EventMatches reports whether pattern ("*", "hardware.*" or an exact name) matches event.

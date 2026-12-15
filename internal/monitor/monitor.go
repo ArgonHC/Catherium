@@ -33,6 +33,10 @@ type Monitor struct {
 	CertExpiry func() time.Time
 	// UpdateAvailable returns the newer release tag, or "".
 	UpdateAvailable func() string
+	// BackupError returns the error of the last scheduled backup, or "".
+	BackupError func() string
+	// CertError returns a problem with automatic certificate renewal, or "".
+	CertError func() string
 	// Fresh is how old data may be before checks on it are skipped.
 	Fresh time.Duration
 	// Retries are the waits between delivery attempts.
@@ -413,7 +417,7 @@ func (m *Monitor) cpuAverage(id string, now time.Time, minutes int) (float64, in
 }
 
 func (m *Monitor) checkCatherium(systems []core.System, th core.Thresholds, now time.Time) ([]string, []core.Condition) {
-	evaluated := []string{"catherium.sealed", "catherium.cert", "catherium.update"}
+	evaluated := []string{"catherium.sealed", "catherium.cert", "catherium.update", "catherium.backup", "catherium.acme"}
 	var conds []core.Condition
 	needsKeys := false
 	for _, s := range systems {
@@ -448,6 +452,16 @@ func (m *Monitor) checkCatherium(systems []core.System, th core.Thresholds, now 
 		if tag := m.UpdateAvailable(); tag != "" {
 			conds = append(conds, cond("catherium.update", tag, core.SevInfo, "Catherium "+tag+" is available",
 				"Run 'sudo catherium-update' (see docs/INSTALL.md)."))
+		}
+	}
+	if m.BackupError != nil {
+		if e := m.BackupError(); e != "" {
+			conds = append(conds, cond("catherium.backup", "", core.SevWarning, "Catherium's database backup failed", e+" (Settings → Backups)"))
+		}
+	}
+	if m.CertError != nil {
+		if e := m.CertError(); e != "" {
+			conds = append(conds, cond("catherium.acme", "", core.SevWarning, "Catherium could not renew its certificate", e+" (Settings → HTTPS certificate)"))
 		}
 	}
 	return evaluated, conds

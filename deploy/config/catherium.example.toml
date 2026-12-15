@@ -69,5 +69,11 @@ update_check = "6h"
 retain = "2160h"
 max_output = 262144
 
+[files]
+# File browser: largest upload per file (buffered in the temporary
+# directory set under Settings) and largest text file shown for editing.
+max_upload_mb = 10240
+max_edit_kb = 1024
+
 [log]
 level = "info"   # debug, info, warn, error

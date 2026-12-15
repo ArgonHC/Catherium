@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/ArgonHC/Catherium/internal/auth"
+	"github.com/ArgonHC/Catherium/internal/backup"
 	"github.com/ArgonHC/Catherium/internal/buildinfo"
+	"github.com/ArgonHC/Catherium/internal/certacme"
 	"github.com/ArgonHC/Catherium/internal/collect"
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
@@ -48,11 +50,15 @@ type Server struct {
 	Monitor   *monitor.Monitor
 	Syslog    *syslog.Server
 	Jobs      *jobs.Runner
+	Backups   *backup.Scheduler
+	ACME      *certacme.Manager
 
 	sessions   *sessionStore
 	term       terminals
 	loginLimit *auth.Limiter
 	postLimit  *auth.Limiter
+	apiFail    *auth.Limiter
+	apiLimit   *auth.Limiter
 	pages      map[string]*template.Template
 	baseHost   string
 	proxies    []*net.IPNet
@@ -63,7 +69,9 @@ func New(c *core.Core, cfg *config.Config, log *slog.Logger) (*Server, error) {
 	s := &Server{Core: c, Cfg: cfg, Log: log,
 		sessions:   newSessionStore(cfg.Session.IdleMinutes, cfg.Session.MaxHours),
 		loginLimit: auth.NewLimiter(10, 15*time.Minute),
-		postLimit:  auth.NewLimiter(300, 5*time.Minute)}
+		postLimit:  auth.NewLimiter(300, 5*time.Minute),
+		apiFail:    auth.NewLimiter(20, 15*time.Minute),
+		apiLimit:   auth.NewLimiter(600, time.Minute)}
 	if u, err := url.Parse(cfg.Server.BaseURL); err == nil {
 		s.baseHost = u.Host
 	}
@@ -289,10 +297,21 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(http.FileServerFS(static))))
 	mux.HandleFunc("GET /healthz", s.healthz)
 
+	mux.Handle("GET /api/v1/status", s.api(core.ScopeRead, s.apiStatus))
+	mux.Handle("GET /api/v1/systems", s.api(core.ScopeRead, s.apiSystems))
+	mux.Handle("GET /api/v1/systems/{id}", s.api(core.ScopeRead, s.apiSystem))
+	mux.Handle("GET /api/v1/alerts", s.api(core.ScopeRead, s.apiAlerts))
+	mux.Handle("GET /api/v1/jobs", s.api(core.ScopeRead, s.apiJobs))
+	mux.Handle("POST /api/v1/jobs/{id}/run", s.api(core.ScopeRun, s.apiJobRun))
+	mux.Handle("GET /api/v1/runs/{id}", s.api(core.ScopeRead, s.apiRun))
+	mux.HandleFunc("/api/", s.apiNotFound)
+
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.loginPost)
 	mux.HandleFunc("GET /login/mfa", s.mfaPage)
 	mux.HandleFunc("POST /login/mfa", s.mfaPost)
+	mux.HandleFunc("POST /login/passkey/options", s.passkeyLoginOptions)
+	mux.HandleFunc("POST /login/passkey", s.passkeyLogin)
 	mux.HandleFunc("POST /logout", s.logout)
 
 	a, ai := s.authed, s.authedIncomplete
@@ -306,6 +325,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /account/sessions/revoke", a(s.sessionsRevoke))
 	mux.Handle("GET /reauth", a(s.reauthPage))
 	mux.Handle("POST /reauth", a(s.reauthPost))
+	mux.Handle("POST /reauth/passkey/options", a(s.passkeyReauthOptions))
+	mux.Handle("POST /reauth/passkey", a(s.passkeyReauth))
+	mux.Handle("POST /account/passkeys/options", a(s.passkeyRegisterOptions))
+	mux.Handle("POST /account/passkeys", a(s.passkeyRegister))
+	mux.Handle("POST /account/passkeys/{id}/{action}", a(s.passkeyAction))
+	mux.Handle("POST /account/api-tokens", a(s.apiTokenCreate))
+	mux.Handle("POST /account/api-tokens/{id}/delete", a(s.apiTokenDelete))
 
 	mux.Handle("GET /{$}", a(s.dashboard))
 	mux.Handle("GET /events", a(s.events))
@@ -341,6 +367,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /jobs/{id}/run", a(s.jobRun))
 	mux.Handle("GET /jobs/runs/{id}", a(s.runPage))
 	mux.Handle("POST /jobs/runs/{id}/cancel", a(s.runCancel))
+	mux.Handle("GET /systems/{id}/files", a(s.filesPage))
+	mux.Handle("GET /systems/{id}/files/download", a(s.filesDownload))
+	mux.Handle("GET /systems/{id}/files/view", a(s.filesView))
+	mux.Handle("POST /systems/{id}/files/save", a(s.filesSave))
+	mux.Handle("POST /systems/{id}/files/upload", a(s.filesUpload))
+	mux.Handle("POST /systems/{id}/files/{action}", a(s.filesAction))
 	mux.Handle("GET /tools", a(s.toolsPage))
 	mux.Handle("POST /tools", a(s.toolsRun))
 	mux.Handle("GET /syslog", a(s.syslogPage))
@@ -366,6 +398,12 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /settings", a(s.settingsPage))
 	mux.Handle("POST /settings", a(s.settingsPost))
+	mux.Handle("POST /settings/acme", a(s.acmeSettingsPost))
+	mux.Handle("POST /settings/acme/run", a(s.acmeRun))
+	mux.Handle("POST /settings/backups", a(s.backupSettingsPost))
+	mux.Handle("POST /settings/backups/run", a(s.backupRun))
+	mux.Handle("GET /settings/backups/{name}", a(s.backupDownload))
+	mux.Handle("POST /settings/storage", a(s.storagePost))
 	mux.Handle("POST /settings/tls", a(s.tlsUpload))
 	mux.Handle("POST /settings/tls/self-signed", a(s.tlsSelfSigned))
 	mux.Handle("POST /settings/passphrase", a(s.passphrasePost))
@@ -511,4 +549,6 @@ func (s *Server) GC() {
 	s.sessions.GC()
 	s.loginLimit.GC()
 	s.postLimit.GC()
+	s.apiFail.GC()
+	s.apiLimit.GC()
 }

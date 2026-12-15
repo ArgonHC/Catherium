@@ -381,4 +381,32 @@ CREATE TABLE job_results (
 	PRIMARY KEY (run_id, system_id)
 ) STRICT;
 `,
+	// 5: passkeys and API tokens (v0.5)
+	`
+CREATE TABLE webauthn_credentials (
+	id         BLOB PRIMARY KEY,
+	user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	name       TEXT NOT NULL,
+	public_key BLOB NOT NULL,
+	alg        INTEGER NOT NULL,
+	sign_count INTEGER NOT NULL DEFAULT 0,
+	aaguid     TEXT NOT NULL DEFAULT '',
+	backup     INTEGER NOT NULL DEFAULT 0,
+	created    INTEGER NOT NULL,
+	last_used  INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX webauthn_user ON webauthn_credentials(user_id);
+CREATE TABLE api_tokens (
+	id        TEXT PRIMARY KEY,
+	user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	name      TEXT NOT NULL,
+	hash      BLOB NOT NULL,
+	scope     TEXT NOT NULL,
+	created   INTEGER NOT NULL,
+	expires   INTEGER NOT NULL DEFAULT 0,
+	last_used INTEGER NOT NULL DEFAULT 0,
+	last_ip   TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX api_tokens_user ON api_tokens(user_id);
+`,
 }

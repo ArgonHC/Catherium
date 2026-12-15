@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/ArgonHC/Catherium/internal/core"
@@ -172,6 +173,15 @@ func handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 				}
 			}()
 			run(ch, exec.Command("/bin/sh"))
+			return
+		case r.Type == "subsystem" && len(r.Payload) > 4 && string(r.Payload[4:]) == "sftp":
+			r.Reply(true, nil)
+			go ssh.DiscardRequests(reqs)
+			if srv, err := sftp.NewServer(ch); err == nil {
+				srv.Serve()
+				srv.Close()
+			}
+			ch.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 0))
 			return
 		case r.Type != "exec" || len(r.Payload) < 4:
 			r.Reply(false, nil)

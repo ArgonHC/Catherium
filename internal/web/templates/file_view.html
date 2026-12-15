@@ -1,0 +1,22 @@
+{{define "content"}}
+{{$id := .Data.Sys.ID}}
+<div class="page-head">
+  <div><h1>{{.Data.Sys.Name}}</h1>
+    <nav class="crumbs mono">{{range $i, $c := .Data.Crumbs}}{{if $i}}<span class="muted">/</span>{{end}}<a href="/systems/{{$id}}/files?path={{$c.Path}}">{{if eq $c.Path "/"}}root{{else}}{{$c.Name}}{{end}}</a>{{end}}</nav>
+    {{if .Data.ModTime}}<span class="muted small">{{bytes .Data.Size}} · {{.Data.Mode}} · modified {{datetime .Data.ModTime}}</span>{{end}}</div>
+  <div class="btn-row">
+    <a class="btn" href="/systems/{{$id}}/files/download?path={{.Data.Path}}">Download</a>
+    <a class="btn" href="/systems/{{$id}}/files?path={{.Data.Dir}}">Folder</a>
+  </div>
+</div>
+{{with .Data.Error}}<div class="flash bad">{{.}}</div>{{end}}
+{{with .Data.Note}}<div class="flash info">{{.}}</div>{{end}}
+{{if .Data.Editable}}
+{{if not .Data.Fresh}}<div class="flash info">Saving needs a recent confirmation of your password and code. <a href="{{.Data.ReauthURL}}" target="_blank" rel="noopener">Confirm identity</a> (opens a new tab) before you save.</div>{{end}}
+<form method="post" action="/systems/{{$id}}/files/save" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="path" value="{{.Data.Path}}">
+  <textarea name="content" class="code editor" spellcheck="false" rows="28">{{.Data.Text}}</textarea>
+  <div class="btn-row"><button class="btn primary">Save</button><span class="muted small">Saved through a temporary file and renamed, keeping the file's permissions.</span></div>
+</form>
+{{end}}
+{{end}}

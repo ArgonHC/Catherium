@@ -34,7 +34,11 @@ no external services.
 | `internal/cron` | five-field cron expressions and next-run computation |
 | `internal/diag` | network tools: validated ping/traceroute/DNS/port scripts for systems, DNS/port/TLS checks on Catherium |
 | `internal/onboard` | the copy-and-paste setup and removal commands |
-| `internal/tlscert` | bootstrap certificate, import and validation, hot reload |
+| `internal/tlscert` | bootstrap certificate, import and validation, hot reload, tls-alpn-01 responder hook |
+| `internal/certacme` | ACME client (RFC 8555, `golang.org/x/crypto/acme`): account, order, http-01/tls-alpn-01, renewal loop |
+| `internal/backup` | scheduled `VACUUM INTO` backups, retention, listing |
+| `internal/spool` | temporary directory: checks, free-space guard, cleanup of `catherium-*` files |
+| `internal/webauthn` | passkeys: minimal CBOR decoder, COSE keys (EdDSA, ES256, RS256), registration and assertion verification |
 | `internal/selfupdate` | GitHub release check |
 | `internal/web` | HTTP handlers, sessions, CSRF, security headers, templates, static files |
 | `internal/app` | wiring for `serve`: app key, auto-unseal, listeners, maintenance, `sd_notify` |
@@ -160,7 +164,17 @@ destination's pinned host key on the source.
   `Sec-Fetch-Site`/`Origin`.
 - Login: constant-time comparisons, dummy hash for unknown users, lockout
   per account and rate limiting per address.
-- Step-up authentication for sensitive actions.
+- Step-up authentication for sensitive actions (password and TOTP, or a
+  passkey, within 5 minutes).
+- WebAuthn ceremonies use single-use challenges bound to the session and
+  purpose (2 minutes); `static/passkey.js` posts the results as forms with
+  the CSRF token.
+- The REST API (`/api/v1`) bypasses sessions and CSRF and authenticates only
+  `Authorization: Bearer cat_<id>_<secret>`; the secret's SHA-256 is
+  compared in constant time.
+- File uploads (`POST /systems/{id}/files/upload`) are streamed: the CSRF
+  token comes in the query string and the body is not parsed by the
+  middleware.
 
 ## Database
 
@@ -182,4 +196,6 @@ destination's pinned host key on the source.
 | `job_runs` | runs of saved and one-off jobs with a copy of their settings, trigger, user and status |
 | `job_results` | per-system status, exit code, output and error of a run |
 | `notify_log` | delivery attempts (kept 90 days, like resolved alerts) |
+| `webauthn_credentials` | passkeys: credential ID, user, COSE public key, algorithm, signature counter |
+| `api_tokens` | API tokens: ID, user, name, SHA-256 of the secret, scope, expiry, last use |
 | `audit` | actor, action, target, result, HMAC chain |

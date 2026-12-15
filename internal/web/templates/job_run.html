@@ -11,7 +11,7 @@
   </div>
 </div>
 {{if eq $r.Kind "command"}}<details class="card"><summary><strong>Command</strong></summary><pre class="job-output">{{$r.Spec.Command}}</pre></details>{{end}}
-{{if eq $r.Kind "transfer"}}<section class="card"><p class="mono">{{index $names $r.Spec.Source}}:{{$r.Spec.SourcePath}} → {{index $names $r.Spec.Dest}}:{{$r.Spec.DestPath}}</p><p class="muted small">Mode: {{$r.Spec.Mode}}{{if $r.Spec.Delete}}, deleting extra files{{end}}</p></section>{{end}}
+{{if eq $r.Kind "transfer"}}<section class="card"><p class="mono">{{index $names $r.Spec.Source}}:{{$r.Spec.SourcePath}} → {{index $names $r.Spec.Dest}}:{{$r.Spec.DestPath}}</p><p class="muted small">Mode: {{$r.Spec.Mode}}{{if $r.Spec.Delete}}, deleting extra files{{end}}{{if $r.Spec.Buffer}}, buffered on Catherium{{end}}</p></section>{{end}}
 {{if eq $r.Kind "update"}}<section class="card"><p>{{if $r.Spec.SecurityOnly}}Security updates only{{else}}All updates{{end}}{{if $r.Spec.RebootIfNeeded}}, reboot if required{{end}}.</p></section>{{end}}
 
 <section class="card flush">

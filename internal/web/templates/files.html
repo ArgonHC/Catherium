@@ -1,0 +1,57 @@
+{{define "content"}}
+{{$d := .Data}}{{$id := .Data.Sys.ID}}
+<div class="page-head">
+  <div><h1>Files: {{.Data.Sys.Name}}</h1>
+    <nav class="crumbs mono">{{range $i, $c := .Data.Crumbs}}{{if $i}}<span class="muted">/</span>{{end}}<a href="/systems/{{$id}}/files?path={{$c.Path}}">{{if eq $c.Path "/"}}root{{else}}{{$c.Name}}{{end}}</a>{{end}}</nav></div>
+  <div class="btn-row">
+    {{with .Data.Home}}<a class="btn" href="/systems/{{$id}}/files?path={{.}}">Home</a>{{end}}
+    <a class="btn" href="/systems/{{$id}}/files/download?path={{.Data.Path}}">Download folder (.tar.gz)</a>
+    <a class="btn" href="/systems/{{$id}}">System</a>
+  </div>
+</div>
+{{with .Data.Error}}<div class="flash bad">{{.}}</div>{{end}}
+
+<div class="grid two">
+  <form method="post" action="{{.Data.UploadURL}}" enctype="multipart/form-data" class="card">
+    <h2>Upload</h2>
+    <input type="file" name="files" multiple required>
+    <label class="check"><input type="checkbox" name="overwrite" value="on"> Replace existing files</label>
+    <p class="muted small">Up to {{bytes .Data.MaxUpload}} per file. Files are buffered in Catherium's <a href="/settings#storage">temporary directory</a>, then written to {{.Data.Path}} with the rights of {{.Data.Sys.Username}}.</p>
+    <button class="btn primary">Upload</button>
+  </form>
+  <form method="post" action="/systems/{{$id}}/files/mkdir" class="card">
+    <h2>New folder</h2>
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="path" value="{{.Data.Path}}">
+    <label class="field">Name<input name="name" required maxlength="255"></label>
+    <button class="btn">Create</button>
+  </form>
+</div>
+
+<section class="card flush">
+  <table class="data compact files">
+    <thead><tr><th>Name</th><th class="num">Size</th><th>Modified</th><th>Mode</th><th>Owner</th><th class="right">Actions</th></tr></thead>
+    <tbody>
+    {{if ne .Data.Path "/"}}<tr><td colspan="6"><a href="/systems/{{$id}}/files?path={{.Data.Parent}}">↑ ..</a></td></tr>{{end}}
+    {{range .Data.Entries}}
+    <tr>
+      <td class="mono">{{if .Dir}}<a href="/systems/{{$id}}/files?path={{.Path}}"><strong>{{.Name}}/</strong></a>{{else}}<a href="/systems/{{$id}}/files/view?path={{.Path}}">{{.Name}}</a>{{end}}{{with .Link}} <span class="muted small">→ {{.}}</span>{{end}}</td>
+      <td class="num small">{{if not .Dir}}{{bytes .Size}}{{end}}</td>
+      <td class="small">{{datetime .ModTime}}</td>
+      <td class="mono small">{{.Mode}}</td>
+      <td class="mono small muted">{{.Owner}}</td>
+      <td class="right"><div class="btn-row end">
+        <a class="btn small" href="/systems/{{$id}}/files/download?path={{.Path}}">Download</a>
+        <details class="inline-menu"><summary class="btn small">More</summary>
+          <div class="menu">
+            <form method="post" action="/systems/{{$id}}/files/rename"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="path" value="{{.Path}}"><input name="name" value="{{.Name}}" required maxlength="255" aria-label="New name"> <button class="btn small">Rename</button></form>
+            <form method="post" action="/systems/{{$id}}/files/delete" data-confirm="Delete {{.Path}}{{if .Dir}} and everything in it{{end}}?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="path" value="{{.Path}}"><button class="btn small danger">Delete</button></form>
+          </div>
+        </details>
+      </div></td>
+    </tr>
+    {{else}}{{if not .Data.Error}}<tr><td colspan="6" class="muted">Empty folder.</td></tr>{{end}}{{end}}
+    </tbody>
+  </table>
+</section>
+<p class="muted small">The file browser uses SFTP as {{.Data.Sys.Username}}; it can access exactly what this user may access. Uploads, edits, renames and deletions are recorded in the audit log; deleting needs a recent confirmation of your password and code.</p>
+{{end}}

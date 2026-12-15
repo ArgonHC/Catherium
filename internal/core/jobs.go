@@ -61,6 +61,7 @@ type JobSpec struct {
 	DestPath       string `json:"dest_path,omitempty"`
 	Mode           string `json:"mode,omitempty"`
 	Delete         bool   `json:"delete,omitempty"`
+	Buffer         bool   `json:"buffer,omitempty"` // relay: copy into Catherium's temporary directory first
 }
 
 // JobTargets selects the systems of a command, update or reboot job.
@@ -171,7 +172,7 @@ func (c *Core) ValidateJob(j *Job) error {
 	case JobReboot:
 		*sp = JobSpec{}
 	case JobTransfer:
-		*sp = JobSpec{Source: sp.Source, SourcePath: sp.SourcePath, Dest: sp.Dest, DestPath: sp.DestPath, Mode: sp.Mode, Delete: sp.Delete}
+		*sp = JobSpec{Source: sp.Source, SourcePath: sp.SourcePath, Dest: sp.Dest, DestPath: sp.DestPath, Mode: sp.Mode, Delete: sp.Delete, Buffer: sp.Buffer}
 		j.Targets = JobTargets{}
 		if sp.Source == "" || sp.Dest == "" {
 			return errors.New("choose the source and the destination system")
@@ -197,6 +198,9 @@ func (c *Core) ValidateJob(j *Job) error {
 				return errors.New("deleting extra files at the destination needs the direct (rsync) mode")
 			}
 		case TransferDirect:
+			if sp.Buffer {
+				return errors.New("buffering on Catherium is only possible in the relay mode")
+			}
 		default:
 			return errors.New("choose a transfer mode")
 		}
@@ -263,7 +267,7 @@ func describeJob(j Job) string {
 	case JobUpdate:
 		d += fmt.Sprintf(" security_only=%v reboot_if_needed=%v", j.Spec.SecurityOnly, j.Spec.RebootIfNeeded)
 	case JobTransfer:
-		d += fmt.Sprintf(" %s:%s -> %s:%s mode=%s delete=%v", j.Spec.Source, j.Spec.SourcePath, j.Spec.Dest, j.Spec.DestPath, j.Spec.Mode, j.Spec.Delete)
+		d += fmt.Sprintf(" %s:%s -> %s:%s mode=%s delete=%v buffer=%v", j.Spec.Source, j.Spec.SourcePath, j.Spec.Dest, j.Spec.DestPath, j.Spec.Mode, j.Spec.Delete, j.Spec.Buffer)
 	}
 	if j.Kind != JobTransfer {
 		d += fmt.Sprintf(" targets(all=%v systems=%v tags=%v)", j.Targets.All, j.Targets.Systems, j.Targets.Tags)

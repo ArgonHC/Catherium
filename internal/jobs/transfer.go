@@ -10,14 +10,17 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/ArgonHC/Catherium/internal/core"
+	"github.com/ArgonHC/Catherium/internal/spool"
 )
 
 func (r *Runner) transfer(ctx context.Context, runID int64, src, dst core.System, j core.Job, out io.Writer) error {
@@ -40,6 +43,9 @@ func RelayCommands(sp core.JobSpec) (srcCmd, dstCmd string) {
 
 func (r *Runner) transferRelay(ctx context.Context, src, dst core.System, j core.Job, out io.Writer) error {
 	srcCmd, dstCmd := RelayCommands(j.Spec)
+	if j.Spec.Buffer {
+		return r.transferBuffered(ctx, src, dst, srcCmd, dstCmd, j, out)
+	}
 	res, err := r.Pool.Pipe(ctx, src, srcCmd, dst, dstCmd, out, j.Timeout, nil)
 	if err != nil {
 		return err
@@ -53,6 +59,48 @@ func (r *Runner) transferRelay(ctx context.Context, src, dst core.System, j core
 	case res.DstErr != nil:
 		return fmt.Errorf("tar on the destination failed: %w", res.DstErr)
 	}
+	return nil
+}
+
+// transferBuffered copies the archive into Catherium's temporary directory
+// first and sends it to the destination afterwards. The source is free
+// again as soon as the archive is complete.
+func (r *Runner) transferBuffered(ctx context.Context, src, dst core.System, srcCmd, dstCmd string, j core.Job, out io.Writer) error {
+	dir := ""
+	if r.TempDir != nil {
+		dir = r.TempDir()
+	}
+	dir = spool.Dir(dir)
+	f, err := spool.Create(dir, "relay")
+	if err != nil {
+		return err
+	}
+	defer func() { f.Close(); os.Remove(f.Name()) }()
+	if free, _, err := spool.Space(dir); err == nil {
+		fmt.Fprintf(out, "Buffering in %s (%s free)\n", dir, human(free))
+	}
+	start := r.Now()
+	deadline := start.Add(j.Timeout)
+	g := &spool.GuardedWriter{W: f, Dir: dir}
+	lw := &lockedWriter{w: out}
+	err = r.Pool.RunTo(ctx, src, srcCmd, nil, g, &prefixWriter{w: lw, prefix: "[" + src.Name + "] "}, j.Timeout)
+	if err != nil {
+		return fmt.Errorf("reading from the source failed after %s: %w", human(g.Written()), err)
+	}
+	fmt.Fprintf(out, "%s read from %s in %s\n", human(g.Written()), src.Name, r.Now().Sub(start).Round(time.Second))
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	left := time.Until(deadline)
+	if left < time.Second {
+		return fmt.Errorf("time limit of %s exceeded", j.Timeout)
+	}
+	sent := r.Now()
+	pw := &prefixWriter{w: lw, prefix: "[" + dst.Name + "] "}
+	if err := r.Pool.RunTo(ctx, dst, dstCmd, f, pw, pw, left); err != nil {
+		return fmt.Errorf("tar on the destination failed: %w", err)
+	}
+	fmt.Fprintf(out, "%s written to %s in %s\n", human(g.Written()), dst.Name, r.Now().Sub(sent).Round(time.Second))
 	return nil
 }
 
@@ -214,4 +262,40 @@ func human(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(b)
+}
+
+// prefixWriter prefixes each line with the system name.
+type prefixWriter struct {
+	w      io.Writer
+	prefix string
+	mid    bool
+}
+
+func (p *prefixWriter) Write(b []byte) (int, error) {
+	var out []byte
+	for _, c := range b {
+		if !p.mid {
+			out = append(out, p.prefix...)
+			p.mid = true
+		}
+		out = append(out, c)
+		if c == '\n' {
+			p.mid = false
+		}
+	}
+	if _, err := p.w.Write(out); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }

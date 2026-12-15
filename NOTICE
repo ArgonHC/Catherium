@@ -9,7 +9,7 @@ Apache License 2.0.
 
 Third-party components compiled into the binary:
 
-- golang.org/x/crypto, golang.org/x/sys, golang.org/x/term
+- golang.org/x/crypto (including x/crypto/acme), golang.org/x/sys, golang.org/x/term
   BSD 3-Clause License, Copyright The Go Authors
 - modernc.org/sqlite and its modernc.org dependencies
   BSD 3-Clause License, Copyright The Sqlite Authors / Jan Mercl
@@ -20,6 +20,10 @@ Third-party components compiled into the binary:
   github.com/mattn/go-isatty, github.com/ncruces/go-strftime,
   github.com/remyoudompheng/bigfft (dependencies of modernc.org/sqlite)
   MIT / BSD-style licenses, see their repositories
+- github.com/pkg/sftp
+  BSD 2-Clause License, Copyright The pkg/sftp Authors
+- github.com/kr/fs (dependency of pkg/sftp)
+  BSD 3-Clause License, Copyright The Go Authors
 - github.com/gosnmp/gosnmp
   BSD 2-Clause License, Copyright The GoSNMP Authors
 - github.com/coder/websocket

@@ -1,14 +1,21 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"github.com/coder/websocket"
+	"html"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,6 +24,7 @@ import (
 	"time"
 
 	"github.com/ArgonHC/Catherium/internal/auth"
+	"github.com/ArgonHC/Catherium/internal/backup"
 	"github.com/ArgonHC/Catherium/internal/collect"
 	"github.com/ArgonHC/Catherium/internal/config"
 	"github.com/ArgonHC/Catherium/internal/core"
@@ -29,6 +37,7 @@ import (
 	"github.com/ArgonHC/Catherium/internal/syslog"
 	"github.com/ArgonHC/Catherium/internal/testutil"
 	"github.com/ArgonHC/Catherium/internal/tlscert"
+	"github.com/ArgonHC/Catherium/internal/webauthn/webauthntest"
 )
 
 type client struct {
@@ -436,5 +445,351 @@ func TestUpdatesAndJobs(t *testing.T) {
 	resp, _ = cl.do("POST", "/jobs", url.Values{"kind": {"update"}, "name": {"nightly"}, "all": {"on"}, "timeout": {"60"}, "when": {"manual"}, "action": {"save"}})
 	if list, _ := c.Jobs(); len(list) != 2 {
 		t.Fatalf("update job not saved: %d", resp.StatusCode)
+	}
+}
+
+func trustedTestSystem(t *testing.T, c *core.Core, s *Server, name string) core.System {
+	t.Helper()
+	srv := testutil.NewSSHServer(t)
+	srv.Authorize(c.SSHPublicKey())
+	host, portS, _ := net.SplitHostPort(srv.Addr)
+	port, _ := strconv.Atoi(portS)
+	sys, err := c.CreateSystem(core.SystemActor, core.SystemInput{Name: name, Address: host, Port: port, Username: "catherium",
+		AuthMethod: core.AuthCatheriumKey, Enabled: true, SSHEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := s.Pool.FetchHostKey(context.Background(), sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetPendingHostKey(core.SystemActor, sys.ID, key)
+	sys, _ = c.System(sys.ID)
+	c.TrustHostKey(core.SystemActor, sys.ID, sys.PendingKeyFingerprint())
+	sys, _ = c.System(sys.ID)
+	return sys
+}
+
+func TestFileBrowser(t *testing.T) {
+	cl, c, s := setup(t)
+	login(t, cl, c)
+	sys := trustedTestSystem(t, c, s, "box")
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "sub dir"), 0o755)
+	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("hello <b>world</b>\n"), 0o640)
+	base := "/systems/" + sys.ID + "/files"
+	q := func(p string) string { return "?path=" + url.QueryEscape(p) }
+
+	_, body := cl.do("GET", base+q(dir), nil)
+	if !strings.Contains(body, "notes.txt") || !strings.Contains(body, "sub dir/") {
+		t.Fatalf("listing: %s", body)
+	}
+	_, body = cl.do("GET", base+"/view"+q(filepath.Join(dir, "notes.txt")), nil)
+	if !strings.Contains(body, "hello &lt;b&gt;world&lt;/b&gt;") {
+		t.Fatal("view does not escape or show the file")
+	}
+	resp, body := cl.do("GET", base+"/download"+q(filepath.Join(dir, "notes.txt")), nil)
+	if body != "hello <b>world</b>\n" || !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("download: %q %v", body, resp.Header)
+	}
+	resp, body = cl.do("GET", base+"/download"+q(filepath.Join(dir, "sub dir")), nil)
+	if resp.Header.Get("Content-Type") != "application/gzip" || len(body) < 20 {
+		t.Fatalf("directory download: %v %d", resp.Header, len(body))
+	}
+
+	// Edit keeps the mode.
+	resp, _ = cl.do("POST", base+"/save", url.Values{"path": {filepath.Join(dir, "notes.txt")}, "content": {"changed\r\n"}})
+	if b, _ := os.ReadFile(filepath.Join(dir, "notes.txt")); string(b) != "changed\n" {
+		t.Fatalf("save: %q (%d)", b, resp.StatusCode)
+	}
+	if st, _ := os.Stat(filepath.Join(dir, "notes.txt")); st.Mode().Perm() != 0o640 {
+		t.Errorf("mode after save: %v", st.Mode())
+	}
+
+	// Upload through the temporary directory.
+	tmp := t.TempDir()
+	set := c.Settings()
+	set.TempDir = tmp
+	c.SaveSettings(core.SystemActor, set)
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("files", "up load.bin")
+	fw.Write([]byte("payload"))
+	mw.Close()
+	_, body = cl.do("GET", base+q(dir), nil)
+	m := regexp.MustCompile(`action="(/systems/[^"]+/files/upload\?[^"]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no upload form")
+	}
+	req, _ := http.NewRequest("POST", cl.base+html.UnescapeString(m[1]), &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if resp, err := cl.hc.Do(req); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("upload: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "up load.bin")); string(b) != "payload" {
+		t.Fatalf("uploaded: %q", b)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("spool left: %v", left)
+	}
+	// Without the token the upload is refused.
+	req, _ = http.NewRequest("POST", cl.base+base+"/upload?dir="+url.QueryEscape(dir), strings.NewReader(""))
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if resp, _ := cl.hc.Do(req); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("upload without token: %d", resp.StatusCode)
+	}
+
+	cl.do("POST", base+"/mkdir", url.Values{"path": {dir}, "name": {"new"}})
+	cl.do("POST", base+"/rename", url.Values{"path": {filepath.Join(dir, "up load.bin")}, "name": {"renamed.bin"}})
+	cl.do("POST", base+"/delete", url.Values{"path": {filepath.Join(dir, "sub dir")}})
+	if _, err := os.Stat(filepath.Join(dir, "new")); err != nil {
+		t.Error("mkdir")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "renamed.bin")); err != nil {
+		t.Error("rename")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sub dir")); err == nil {
+		t.Error("delete")
+	}
+	if _, body := cl.do("POST", base+"/rename", url.Values{"path": {filepath.Join(dir, "new")}, "name": {"../x"}}); !strings.Contains(body, "invalid file name") {
+		t.Error("path in new name accepted")
+	}
+}
+
+func TestPasskeys(t *testing.T) {
+	cl, c, _ := setup(t)
+	login(t, cl, c)
+	cl.do("GET", "/account", nil)
+	const rpID, origin = "catherium.test", "https://catherium.test"
+	jsonPost := func(cl *client, path string, form url.Values) (int, map[string]any) {
+		resp, body := cl.do("POST", path, form)
+		var m map[string]any
+		if err := json.Unmarshal([]byte(body), &m); err != nil {
+			t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
+		}
+		return resp.StatusCode, m
+	}
+	fromMap := func(m map[string]string) url.Values {
+		v := url.Values{}
+		for k, x := range m {
+			v.Set(k, x)
+		}
+		return v
+	}
+
+	// registration
+	code, opt := jsonPost(cl, "/account/passkeys/options", url.Values{})
+	if code != 200 {
+		t.Fatalf("options: %d %v", code, opt)
+	}
+	user := opt["user"].(map[string]any)
+	uid, _ := base64.RawURLEncoding.DecodeString(user["id"].(string))
+	pk := webauthntest.New()
+	cd, att := pk.Create(rpID, origin, opt["challenge"].(string), uid)
+	code, res := jsonPost(cl, "/account/passkeys", url.Values{"name": {"Test key"}, "clientDataJSON": {cd}, "attestationObject": {att}})
+	if code != 200 || res["redirect"] != "/account#passkeys" {
+		t.Fatalf("register: %d %v", code, res)
+	}
+	// the challenge is single-use
+	if code, _ := jsonPost(cl, "/account/passkeys", url.Values{"clientDataJSON": {cd}, "attestationObject": {att}}); code != 400 {
+		t.Fatalf("challenge reused: %d", code)
+	}
+	if _, body := cl.do("GET", "/account", nil); !strings.Contains(body, "Test key") {
+		t.Fatal("passkey not listed")
+	}
+
+	// passwordless sign-in in a fresh browser
+	jar, _ := cookiejar.New(nil)
+	hc := *cl.hc
+	hc.Jar = jar
+	cl2 := &client{t: t, base: cl.base, hc: &hc}
+	cl2.do("GET", "/login", nil)
+	_, opt = jsonPost(cl2, "/login/passkey/options", url.Values{})
+	// wrong origin is refused
+	bad := pk.Get(rpID, "https://evil.test", opt["challenge"].(string))
+	if code, res := jsonPost(cl2, "/login/passkey", fromMap(bad)); code != 401 || !strings.Contains(res["error"].(string), "origin") {
+		t.Fatalf("wrong origin: %d %v", code, res)
+	}
+	_, opt = jsonPost(cl2, "/login/passkey/options", url.Values{})
+	form := fromMap(pk.Get(rpID, origin, opt["challenge"].(string)))
+	form.Set("next", "/jobs")
+	code, res = jsonPost(cl2, "/login/passkey", form)
+	if code != 200 || res["redirect"] != "/jobs" {
+		t.Fatalf("passkey login: %d %v", code, res)
+	}
+	if resp, _ := cl2.do("GET", "/jobs", nil); resp.Request.URL.Path != "/jobs" {
+		t.Fatalf("not signed in: %s", resp.Request.URL)
+	}
+
+	// step-up with the passkey
+	_, opt = jsonPost(cl2, "/reauth/passkey/options", url.Values{})
+	if al := opt["allowCredentials"].([]any); len(al) != 1 {
+		t.Fatalf("allow list: %v", opt)
+	}
+	form = fromMap(pk.Get(rpID, origin, opt["challenge"].(string)))
+	if code, res := jsonPost(cl2, "/reauth/passkey", form); code != 200 {
+		t.Fatalf("reauth: %d %v", code, res)
+	}
+
+	// rename and delete
+	id := base64.RawURLEncoding.EncodeToString(pk.ID)
+	cl2.do("POST", "/account/passkeys/"+id+"/rename", url.Values{"name": {"Renamed"}})
+	if _, body := cl2.do("GET", "/account", nil); !strings.Contains(body, "Renamed") {
+		t.Fatal("rename failed")
+	}
+	cl2.do("POST", "/account/passkeys/"+id+"/delete", url.Values{})
+	admin, _ := c.UserByName("admin")
+	if list, _ := c.Passkeys(admin.ID); len(list) != 0 {
+		t.Fatal("passkey not deleted")
+	}
+}
+
+func TestAPI(t *testing.T) {
+	cl, c, s := setup(t)
+	login(t, cl, c)
+	sys := trustedTestSystem(t, c, s, "api-host")
+	jobID, err := c.SaveJob(core.Actor{Name: "t"}, core.Job{Name: "upd", Kind: core.JobUpdate, Targets: core.JobTargets{Systems: []string{sys.ID}}, Timeout: time.Minute, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl.do("GET", "/account", nil)
+	// creating a token needs a fresh confirmation: the TOTP login just set it
+	_, body := cl.do("POST", "/account/api-tokens", url.Values{"name": {"script"}, "scope": {"read"}, "days": {"30"}})
+	m := regexp.MustCompile(`id="new-token">(cat_[^<]+)<`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("token not shown: %s", body)
+	}
+	read := m[1]
+	if _, body := cl.do("GET", "/account", nil); strings.Contains(body, read) {
+		t.Fatal("token shown twice")
+	}
+	_, body = cl.do("POST", "/account/api-tokens", url.Values{"name": {"runner"}, "scope": {"run"}, "days": {"0"}})
+	run := regexp.MustCompile(`id="new-token">(cat_[^<]+)<`).FindStringSubmatch(body)[1]
+
+	call := func(method, path, token string) (int, map[string]any) {
+		req, _ := http.NewRequest(method, cl.base+path, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := cl.hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	if code, _ := call("GET", "/api/v1/systems", ""); code != 401 {
+		t.Fatalf("no token: %d", code)
+	}
+	if code, _ := call("GET", "/api/v1/systems", read+"x"); code != 401 {
+		t.Fatalf("bad token: %d", code)
+	}
+	code, out := call("GET", "/api/v1/systems", read)
+	if code != 200 || len(out["systems"].([]any)) != 1 {
+		t.Fatalf("systems: %d %v", code, out)
+	}
+	if code, out := call("GET", "/api/v1/systems/"+sys.ID, read); code != 200 || out["system"].(map[string]any)["name"] != "api-host" {
+		t.Fatalf("system: %d %v", code, out)
+	}
+	if code, _ := call("GET", "/api/v1/nope", read); code != 404 {
+		t.Fatalf("unknown endpoint: %d", code)
+	}
+	for _, p := range []string{"/api/v1/status", "/api/v1/alerts", "/api/v1/jobs"} {
+		if code, out := call("GET", p, read); code != 200 {
+			t.Fatalf("%s: %d %v", p, code, out)
+		}
+	}
+	// scope checks
+	if code, _ := call("POST", "/api/v1/jobs/"+jobID+"/run", read); code != 403 {
+		t.Fatalf("read token ran a job: %d", code)
+	}
+	code, out = call("POST", "/api/v1/jobs/"+jobID+"/run", run)
+	if code != 202 {
+		t.Fatalf("run: %d %v", code, out)
+	}
+	runID := int64(out["run_id"].(float64))
+	if code, out := call("GET", "/api/v1/runs/"+strconv.FormatInt(runID, 10), run); code != 200 || out["trigger"] != "api" {
+		t.Fatalf("run status: %d %v", code, out)
+	}
+	cmdID, err := c.SaveJob(core.Actor{Name: "t"}, core.Job{Name: "cmd", Kind: core.JobCommand, Spec: core.JobSpec{Command: "true"}, Targets: core.JobTargets{Systems: []string{sys.ID}}, Timeout: time.Minute, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := call("POST", "/api/v1/jobs/"+cmdID+"/run", run); code != 403 {
+		t.Fatalf("run token ran a command job: %d", code)
+	}
+	// cookies do not authenticate the API
+	if resp, _ := cl.do("GET", "/api/v1/systems", nil); resp.StatusCode != 401 {
+		t.Fatalf("cookie auth on API: %d", resp.StatusCode)
+	}
+	// revoke
+	admin, _ := c.UserByName("admin")
+	tokens, _ := c.APITokens(admin.ID)
+	cl.do("GET", "/account", nil)
+	cl.do("POST", "/account/api-tokens/"+tokens[0].ID+"/delete", url.Values{})
+	if code, _ := call("GET", "/api/v1/status", read); code != 401 {
+		t.Fatalf("revoked token works: %d", code)
+	}
+}
+
+func TestBackups(t *testing.T) {
+	cl, c, s := setup(t)
+	login(t, cl, c)
+	dir := t.TempDir()
+	set := c.Settings()
+	set.Backup.Dir = dir
+	if err := c.SaveSettings(core.SystemActor, set); err != nil {
+		t.Fatal(err)
+	}
+	s.Backups = &backup.Scheduler{DB: c.DB.DB, Log: c.Log, Settings: func() backup.Settings {
+		b := c.Settings().Backup
+		return backup.Settings{Enabled: b.Enabled, Hour: b.Hour, Keep: b.Keep, Dir: b.BackupDir()}
+	}}
+	cl.do("GET", "/settings", nil)
+	_, body := cl.do("POST", "/settings/backups/run", url.Values{})
+	m := regexp.MustCompile(`Backup written: (catherium-auto-[0-9-]+\.db)`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no backup: %s", body)
+	}
+	resp, data := cl.do("GET", "/settings/backups/"+m[1], nil)
+	if resp.StatusCode != 200 || !strings.HasPrefix(data, "SQLite format 3") {
+		t.Fatalf("download: %d %.40q", resp.StatusCode, data)
+	}
+	if resp, _ := cl.do("GET", "/settings/backups/..%2Fcatherium.db", nil); resp.StatusCode != 404 {
+		t.Fatalf("traversal: %d", resp.StatusCode)
+	}
+	cl.do("POST", "/settings/backups", url.Values{"enabled": {"on"}, "hour": {"25"}, "keep": {"3"}, "dir": {dir}})
+	if c.Settings().Backup.Hour != 3 {
+		t.Fatal("invalid hour saved")
+	}
+	cl.do("POST", "/settings/backups", url.Values{"hour": {"4"}, "keep": {"3"}, "dir": {dir}})
+	if b := c.Settings().Backup; b.Enabled || b.Hour != 4 || b.Keep != 3 {
+		t.Fatalf("settings: %+v", b)
+	}
+}
+
+func TestACMESettings(t *testing.T) {
+	cl, c, _ := setup(t)
+	login(t, cl, c)
+	cl.do("GET", "/settings", nil)
+	cl.do("POST", "/settings/acme", url.Values{"enabled": {"on"}, "directory_url": {"http://ca.test/dir"}})
+	if c.Settings().ACME.Enabled {
+		t.Fatal("http directory saved")
+	}
+	cl.do("POST", "/settings/acme", url.Values{"enabled": {"on"}, "directory_url": {"https://ca.test/acme/directory"}, "challenge": {"tls-alpn-01"},
+		"eab_kid": {"kid"}, "eab_hmac": {"c2VjcmV0LWhtYWMta2V5"}})
+	a := c.Settings().ACME
+	if !a.Enabled || a.ChallengeType() != "tls-alpn-01" || a.EABKeyID != "kid" {
+		t.Fatalf("acme: %+v", a)
+	}
+	if k, _ := c.ACMEEABKey(); string(k) != "secret-hmac-key" {
+		t.Fatalf("eab key %q", k)
+	}
+	resp, body := cl.do("GET", "/settings", nil)
+	if resp.StatusCode != 200 || !strings.Contains(body, "https://ca.test/acme/directory") || !strings.Contains(body, "stored: leave empty") || strings.Contains(body, "secret-hmac") {
+		t.Fatalf("settings page: %d", resp.StatusCode)
 	}
 }

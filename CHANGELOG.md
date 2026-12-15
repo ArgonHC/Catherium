@@ -4,6 +4,46 @@ All notable changes are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0 minor versions may
 change behaviour.
 
+## v0.5.0 — 2026-12-15
+
+File browser, passkeys, REST API, backups and ACME.
+
+### Added
+- File browser on every SSH system (SFTP): browse, download files and
+  folders (as `.tar.gz`), upload (streamed, up to `[files] max_upload_mb`,
+  default 10 GiB), edit text files up to `max_edit_kb` (written atomically,
+  mode kept), create folders, rename and delete. Editing and deleting need
+  a fresh confirmation; every change is audited. Targets need the SFTP
+  subsystem (`openssh-sftp-server` on Debian/Ubuntu).
+- Temporary directory setting (*Settings › Temporary directory*) for
+  upload buffering and the new "Buffer on Catherium" option of relay
+  transfers, e.g. `/mnt/tmp` on a large disk. Catherium checks that the
+  directory is writable, watches free space while it writes and shows the
+  systemd drop-in needed for paths outside its sandbox.
+- Passkeys (WebAuthn): add passkeys under *Account*, sign in with a passkey
+  instead of password and TOTP, confirm sensitive actions with a passkey.
+  Ed25519, ECDSA P-256 and RSA keys, user verification required, signature
+  counter checked. No new dependency (own minimal CBOR/COSE parser, fuzzed).
+- REST API `/api/v1` with personal access tokens (scopes `read`, `run`,
+  `run-all`; expiry; shown once, stored as SHA-256): status, systems with
+  metrics and updates, alerts, jobs, start a saved job, run results. Rate
+  limited; failed authentications are throttled per address. See
+  [docs/API.md](docs/API.md).
+- Scheduled database backups (daily, configurable hour, keep N, directory),
+  "Back up now", download with step-up confirmation, alert
+  `catherium.backup` when a backup fails.
+- ACME client for Catherium's own certificate (Let's Encrypt or an internal
+  CA such as Iridium or step-ca): http-01 or tls-alpn-01, external account
+  binding, extra trusted root certificates, automatic renewal when a third
+  of the lifetime is left, alert `catherium.acme` on failures. A failed
+  renewal never replaces the working certificate.
+
+### Changed
+- Resetting a user also removes their passkeys and API tokens.
+- The CSRF token is compared in constant time.
+- Database schema 5 (passkeys, API tokens); `catherium migrate` runs
+  automatically during updates.
+
 ## v0.4.0 — 2026-12-14
 
 Updates, jobs and file transfers.
